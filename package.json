@@ -1,0 +1,19 @@
+{
+  "name": "tiktok-fanclub-ipad",
+  "version": "2.4.0",
+  "description": "Detector de subidas de nivel del Club de Fans de TikTok Live con pantalla animada PWA para iPad",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "opentype.js": "^2.0.2",
+    "socket.io": "^4.8.1",
+    "three": "^0.187.0",
+    "tiktok-live-connector": "latest"
+  }
+}

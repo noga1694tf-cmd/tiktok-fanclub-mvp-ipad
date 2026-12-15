@@ -1,0 +1,260 @@
+{
+  "collection": "capsules",
+  "version": 2,
+  "generatedBy": "Blender 5.2 LTS + FLUX 3 Image Klein (Complete Layered Cyber-Luxury Capsules)",
+  "backMaskUrl": "/models/capsules/textures/capsule_back_mask.png",
+  "capsules": [
+    {
+      "index": 1,
+      "tierMin": 1,
+      "tierMax": 9,
+      "slug": "vault-carbon-ruby",
+      "name": "BÓVEDA CARBONO RUBÍ",
+      "glbUrl": "/models/capsules/capsule_1.glb",
+      "energyMaskUrl": "/models/capsules/textures/capsule_1_energy.png",
+      "backMaskUrl": "/models/capsules/textures/capsule_back_mask.png",
+      "worldWidth": 3.85,
+      "worldHeight": 4.92,
+      "reliefDepth": 0.14,
+      "hasWings": false,
+      "parts": [
+        "Part_Frame",
+        "Part_Crown",
+        "Part_AvatarRing",
+        "Part_Nameplate",
+        "Part_LevelGem",
+        "Part_Base",
+        "Part_Back"
+      ],
+      "sockets": {
+        "avatar": {
+          "x3d": 0.0,
+          "y3d": 0.44,
+          "radius3d": 0.7477
+        },
+        "nameplate": {
+          "x3d": 0.0,
+          "y3d": -1.04,
+          "width3d": 1.728,
+          "height3d": 0.5698
+        },
+        "level": {
+          "x3d": 0.0,
+          "y3d": -1.86,
+          "radius3d": 0.1855
+        }
+      }
+    },
+    {
+      "index": 2,
+      "tierMin": 10,
+      "tierMax": 19,
+      "slug": "capsule-titanium-sapphire",
+      "name": "CÁPSULA TITANIO ZAFIRO",
+      "glbUrl": "/models/capsules/capsule_2.glb",
+      "energyMaskUrl": "/models/capsules/textures/capsule_2_energy.png",
+      "backMaskUrl": "/models/capsules/textures/capsule_back_mask.png",
+      "worldWidth": 3.85,
+      "worldHeight": 4.92,
+      "reliefDepth": 0.15,
+      "hasWings": false,
+      "parts": [
+        "Part_Frame",
+        "Part_Crown",
+        "Part_AvatarRing",
+        "Part_Nameplate",
+        "Part_LevelGem",
+        "Part_Base",
+        "Part_Back"
+      ],
+      "sockets": {
+        "avatar": {
+          "x3d": 0.0,
+          "y3d": 0.44,
+          "radius3d": 0.7397
+        },
+        "nameplate": {
+          "x3d": 0.0,
+          "y3d": -1.04,
+          "width3d": 1.728,
+          "height3d": 0.5632
+        },
+        "level": {
+          "x3d": 0.0,
+          "y3d": -1.86,
+          "radius3d": 0.1925
+        }
+      }
+    },
+    {
+      "index": 3,
+      "tierMin": 20,
+      "tierMax": 29,
+      "slug": "relic-gold-24k",
+      "name": "RELIQUIA ORO IMPERIAL 24K",
+      "glbUrl": "/models/capsules/capsule_3.glb",
+      "energyMaskUrl": "/models/capsules/textures/capsule_3_energy.png",
+      "backMaskUrl": "/models/capsules/textures/capsule_back_mask.png",
+      "worldWidth": 3.85,
+      "worldHeight": 4.92,
+      "reliefDepth": 0.16,
+      "hasWings": false,
+      "parts": [
+        "Part_Frame",
+        "Part_Crown",
+        "Part_AvatarRing",
+        "Part_Nameplate",
+        "Part_LevelGem",
+        "Part_Base",
+        "Part_Back"
+      ],
+      "sockets": {
+        "avatar": {
+          "x3d": 0.0,
+          "y3d": 0.44,
+          "radius3d": 0.736
+        },
+        "nameplate": {
+          "x3d": 0.0,
+          "y3d": -1.04,
+          "width3d": 1.728,
+          "height3d": 0.5561
+        },
+        "level": {
+          "x3d": 0.0,
+          "y3d": -1.86,
+          "radius3d": 0.1775
+        }
+      }
+    },
+    {
+      "index": 4,
+      "tierMin": 30,
+      "tierMax": 39,
+      "slug": "mvp-quantum-diamond",
+      "name": "MVP DIAMANTE CUÁNTICO",
+      "glbUrl": "/models/capsules/capsule_4.glb",
+      "energyMaskUrl": "/models/capsules/textures/capsule_4_energy.png",
+      "backMaskUrl": "/models/capsules/textures/capsule_back_mask.png",
+      "worldWidth": 4.85,
+      "worldHeight": 4.92,
+      "reliefDepth": 0.17,
+      "hasWings": true,
+      "parts": [
+        "Part_Frame",
+        "Part_Crown",
+        "Part_AvatarRing",
+        "Part_Nameplate",
+        "Part_LevelGem",
+        "Part_Base",
+        "Part_WingLeft",
+        "Part_WingRight",
+        "Part_Back"
+      ],
+      "sockets": {
+        "avatar": {
+          "x3d": 0.0,
+          "y3d": 0.44,
+          "radius3d": 0.7486
+        },
+        "nameplate": {
+          "x3d": 0.0,
+          "y3d": -1.04,
+          "width3d": 1.728,
+          "height3d": 0.5751
+        },
+        "level": {
+          "x3d": 0.0,
+          "y3d": -1.86,
+          "radius3d": 0.1806
+        }
+      }
+    },
+    {
+      "index": 5,
+      "tierMin": 40,
+      "tierMax": 44,
+      "slug": "mvp-cosmic-nebula",
+      "name": "MVP NÚCLEO CÓSMICO",
+      "glbUrl": "/models/capsules/capsule_5.glb",
+      "energyMaskUrl": "/models/capsules/textures/capsule_5_energy.png",
+      "backMaskUrl": "/models/capsules/textures/capsule_back_mask.png",
+      "worldWidth": 5.0,
+      "worldHeight": 4.92,
+      "reliefDepth": 0.18,
+      "hasWings": true,
+      "parts": [
+        "Part_Frame",
+        "Part_Crown",
+        "Part_AvatarRing",
+        "Part_Nameplate",
+        "Part_LevelGem",
+        "Part_Base",
+        "Part_WingLeft",
+        "Part_WingRight",
+        "Part_Back"
+      ],
+      "sockets": {
+        "avatar": {
+          "x3d": 0.0,
+          "y3d": 0.44,
+          "radius3d": 0.7438
+        },
+        "nameplate": {
+          "x3d": 0.0,
+          "y3d": -1.04,
+          "width3d": 1.728,
+          "height3d": 0.5455
+        },
+        "level": {
+          "x3d": 0.0,
+          "y3d": -1.86,
+          "radius3d": 0.1908
+        }
+      }
+    },
+    {
+      "index": 6,
+      "tierMin": 45,
+      "tierMax": 50,
+      "slug": "relic-supreme-holo",
+      "name": "RELIQUIA SUPREMA HOLO",
+      "glbUrl": "/models/capsules/capsule_6.glb",
+      "energyMaskUrl": "/models/capsules/textures/capsule_6_energy.png",
+      "backMaskUrl": "/models/capsules/textures/capsule_back_mask.png",
+      "worldWidth": 5.1,
+      "worldHeight": 4.92,
+      "reliefDepth": 0.19,
+      "hasWings": true,
+      "parts": [
+        "Part_Frame",
+        "Part_Crown",
+        "Part_AvatarRing",
+        "Part_Nameplate",
+        "Part_LevelGem",
+        "Part_Base",
+        "Part_WingLeft",
+        "Part_WingRight",
+        "Part_Back"
+      ],
+      "sockets": {
+        "avatar": {
+          "x3d": 0.0,
+          "y3d": 0.44,
+          "radius3d": 0.7399
+        },
+        "nameplate": {
+          "x3d": 0.0,
+          "y3d": -1.04,
+          "width3d": 1.728,
+          "height3d": 0.5743
+        },
+        "level": {
+          "x3d": 0.0,
+          "y3d": -1.86,
+          "radius3d": 0.191
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Club de Fans MVP · Placas 3D Blender & VFX</title>
+
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Club MVP" />
+  <meta name="theme-color" content="#04060d" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Montserrat:wght@600;800;900&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Escenario WebGL 3D Fullscreen (Modelos Blender GLB + Letras 3D + VFX + UnrealBloom) -->
+  <canvas id="three-canvas" class="three-fullscreen"></canvas>
+
+  <!-- Barra superior flotante (se oculta en Modo Cámara Limpia) -->
+  <header class="hud-bar">
+    <div class="hud-left">
+      <div class="hud-pill">
+        <span id="status-dot" class="dot"></span>
+        <span id="status-text">Apagado</span>
+      </div>
+      <span id="mode-chip" class="mode-chip">MVP SHOWCASE</span>
+      <span id="queue-chip" class="mode-chip is-interrupt" hidden>Cola: 0</span>
+    </div>
+
+    <div class="hud-right">
+      <button id="btn-hud-power" class="hud-btn" title="Encender / Apagar">⚡ Encender</button>
+      <button id="btn-hud-collection" class="hud-btn" title="Cambiar colección 3D (Placas / Cápsulas)">🛡 Placas</button>
+      <button id="btn-hud-test50" class="hud-btn" title="Probar Subida a Nivel 50">✦ Nv.50</button>
+      <button id="btn-hud-fullscreen" class="hud-btn" title="Pantalla completa sin textos ni botones">⛶</button>
+      <button id="btn-hud-studio" class="hud-btn" title="Abrir Editor Interactivo">⚙️ Studio</button>
+    </div>
+  </header>
+
+  <!-- Aviso flotante cuando hay una actualización nueva (modelos 3D, animaciones o mejoras) -->
+  <div id="update-banner" class="update-banner" hidden>
+    <span id="update-banner-text">✨ Nueva actualización disponible</span>
+    <button id="btn-apply-update" class="btn btn-primary btn-sm">Actualizar ahora</button>
+  </div>
+
+  <!-- Aviso breve (2.4s) al entrar en pantalla completa pura -->
+  <div id="fs-exit-hint" class="fs-exit-hint" hidden>Doble toque o tecla ESC para salir de pantalla completa</div>
+
+  <!-- Encabezado y pie cinematográficos sobre el lienzo 3D -->
+  <div id="stage-overlay" class="stage-overlay">
+    <div class="stage-header">
+      <div id="stage-mode-banner" class="stage-mode-banner">✦ LEYENDA MVP · NIVEL 50 ✦</div>
+      <div id="stage-tier-badge" class="stage-tier-badge">HOLOGRÁFICO SUPREMO · CLUB DE FANS</div>
+    </div>
+
+    <div class="stage-footer">
+      <div id="stage-prev-level" class="stage-prev-level" hidden>NV. 49 ➔ NV. 50</div>
+      <div id="mvp-dots" class="mvp-dots"></div>
+    </div>
+  </div>
+
+  <!-- Pantalla de Encendido Rápido (1 clic para prender todo) -->
+  <div id="power-overlay" class="power-overlay">
+    <div class="power-card">
+      <button id="btn-power-big" class="power-ring" title="Encender">⚡</button>
+      <h1>Placas MVP 3D</h1>
+      <p>Tus 6 placas esculpidas en <strong>Blender 3D</strong> con letras 3D biseladas, rotoscopia real, brillo holográfico y VFX por nivel.</p>
+
+      <div class="power-quick-input">
+        <label class="field-label" for="power-username">Usuario de TikTok (opcional ahora)</label>
+        <input id="power-username" class="input" type="text" placeholder="tu_usuario (sin @)" autocomplete="off" />
+      </div>
+
+      <button id="btn-power-start" class="btn btn-power">⚡ ENCENDER PANTALLA</button>
+      <p class="small-note" style="margin-top: 12px;">Tip: Arrastra sobre la placa para girarla en 3D · Doble toque abre el <strong>Studio</strong>.</p>
+    </div>
+  </div>
+
+  <!-- STUDIO INTERACTIVO -->
+  <aside id="studio-drawer" class="studio-drawer" aria-hidden="true">
+    <div class="studio-header">
+      <h2>⚙️ Studio 3D & VFX</h2>
+      <button id="btn-close-studio" class="hud-btn">✕</button>
+    </div>
+
+    <!-- Selector Independiente de Colección / Tema Visual 3D -->
+    <div class="collection-bar">
+      <div class="collection-bar-label">Colección 3D Activa · Animaciones propias (MVPs y cuentas compartidos)</div>
+      <div class="collection-cards">
+        <button id="btn-col-plaques" class="col-card active" data-col="plaques">
+          <span class="col-icon">🛡</span>
+          <span class="col-meta">
+            <strong>Placas Aladas</strong>
+            <small>6 placas esculpidas</small>
+          </span>
+        </button>
+        <button id="btn-col-capsules" class="col-card" data-col="capsules">
+          <span class="col-icon">💎</span>
+          <span class="col-meta">
+            <strong>Cápsulas Cyber</strong>
+            <small>9 piezas + reverso vitral</small>
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <nav class="studio-tabs">
+      <button class="tab-btn active" data-tab="power">⚡ LIVE</button>
+      <button class="tab-btn" data-tab="style">🎨 3D</button>
+      <button class="tab-btn" data-tab="mvps">🏆 MVPs</button>
+      <button class="tab-btn" data-tab="cloud">☁️ Nube</button>
+      <button class="tab-btn" data-tab="test">🚀 Probar</button>
+    </nav>
+
+    <div class="studio-body">
+      <!-- TAB 1: LIVE -->
+      <section class="tab-panel active" data-panel="power">
+        <div class="box">
+          <h3>Interruptor General</h3>
+          <button id="btn-studio-power" class="btn btn-power">⚡ ENCENDIDO</button>
+          <button id="btn-studio-fullscreen" class="btn btn-primary">⛶ Pantalla completa (Limpia sin textos)</button>
+          <p class="small-note">Muestra automáticamente tus MVPs (Nv. 30–50) y los interrumpe al detectar una subida de nivel en TikTok LIVE. En <strong>Pantalla completa</strong> desaparece toda la interfaz y se adapta al girar el iPad (doble toque o ESC para volver).</p>
+        </div>
+
+        <div class="box">
+          <h3>Conexión TikTok LIVE</h3>
+          <label class="field-label" for="cfg-username">Usuario de TikTok (sin @)</label>
+          <input id="cfg-username" class="input" type="text" placeholder="tu_usuario" autocomplete="off" />
+
+          <label class="field-label" for="cfg-apikey">API Key de EulerStream (opcional, gratis)</label>
+          <input id="cfg-apikey" class="input" type="password" placeholder="Solo si TikTok limita conexiones" autocomplete="off" />
+
+          <label class="toggle">
+            <span>Auto-conectar cuando inicie mi LIVE</span>
+            <input id="cfg-autoconnect" type="checkbox" checked />
+          </label>
+
+          <div class="btn-row">
+            <button id="btn-connect" class="btn btn-primary">Conectar</button>
+            <button id="btn-disconnect" class="btn btn-ghost">Desconectar</button>
+          </div>
+          <p id="connect-msg" class="form-msg"></p>
+        </div>
+
+        <div class="box">
+          <h3>Control Remoto (PC / Celular)</h3>
+          <div id="remote-links" class="small-note" style="color: #38bdf8; font-family: monospace;"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: LETRAS 3D, MATERIALES, ANIMACIONES Y VFX -->
+      <section class="tab-panel" data-panel="style">
+        <!-- CONTROLES EXCLUSIVOS DE COLECCIÓN 2: CÁPSULAS CYBER-LUXURY -->
+        <div id="capsule-controls-box" class="box box-capsule" hidden>
+          <h3>💎 Cápsulas Cyber-Luxury · Piezas y Reverso</h3>
+          <p class="small-note">Cada cápsula está separada en <strong>7 a 9 piezas 3D reales</strong> que se ensamblan y cobran vida según el rango (Nv. 1 → Nv. 50), con texturas animadas al frente y en el reverso vitral de <strong>@insommnia__</strong>.</p>
+          <div class="btn-row">
+            <button id="btn-capsule-assemble" class="btn btn-primary btn-sm" style="flex:1">⚙ Ensamblaje 3D</button>
+            <button id="btn-capsule-flip" class="btn btn-pink btn-sm" style="flex:1">🔄 Ver Reverso (@insommnia__)</button>
+          </div>
+          <button id="btn-capsule-mvp-trans" class="btn btn-ghost btn-sm" style="width:100%;">🃏 Probar Transición MVP (Gira a @insommnia__ → Siguiente MVP)</button>
+          <div class="toggle-list">
+            <label class="toggle"><span>Animación de piezas (Ensamblaje + Idle por rango)</span><input id="cfg-cap-part-anim" type="checkbox" checked /></label>
+            <label class="toggle"><span>Texturas animadas de energía (Tubos + Alas)</span><input id="cfg-cap-anim-tex" type="checkbox" checked /></label>
+            <label class="toggle"><span>Escáner láser biométrico en cristal</span><input id="cfg-cap-scanner" type="checkbox" checked /></label>
+            <label class="toggle"><span>Girar al reverso automáticamente en MVP</span><input id="cfg-cap-auto-flip" type="checkbox" checked /></label>
+          </div>
+          <label class="field-label">Color neón de tubos de energía <span id="cap-neon-mode-txt">Auto por nivel</span></label>
+          <div class="color-row">
+            <input id="cfg-cap-neon-color" type="color" value="#38bdf8" />
+            <button class="swatch" data-target="cap-neon" data-color="#38bdf8" style="background:#38bdf8" title="Zafiro"></button>
+            <button class="swatch" data-target="cap-neon" data-color="#f472b6" style="background:#f472b6" title="Fucsia Holo"></button>
+            <button class="swatch" data-target="cap-neon" data-color="#a855f7" style="background:#a855f7" title="Amatista Cósmica"></button>
+            <button class="swatch" data-target="cap-neon" data-color="#facc15" style="background:#facc15" title="Oro 24K"></button>
+            <button class="swatch" data-target="cap-neon" data-color="#ef4444" style="background:#ef4444" title="Rubí"></button>
+            <button id="btn-cap-neon-auto" class="btn btn-ghost btn-sm">Auto</button>
+          </div>
+          <label class="field-label">Foil holográfico y animación del reverso <span id="val-cap-back-holo">1.00x</span></label>
+          <input id="cfg-cap-back-holo" type="range" min="0" max="1.6" step="0.05" value="1.0" />
+        </div>
+
+        <div class="box">
+          <h3>Letras 3D Extruidas (Editables en Vivo)</h3>
+          <label class="field-label" for="cfg-font">Tipografía 3D biselada</label>
+          <select id="cfg-font" class="input">
+            <option value="Cinzel">Cinzel (Placa Imperial)</option>
+            <option value="Orbitron">Orbitron (Futurista MVP)</option>
+            <option value="BebasNeue">Bebas Neue (Impacto Alto)</option>
+            <option value="Montserrat">Montserrat (Moderno Bold)</option>
+            <option value="PlayfairDisplay">Playfair Display (Lujo)</option>
+          </select>
+
+          <label class="field-label" for="cfg-text-finish">Acabado metálico 3D de las letras</label>
+          <select id="cfg-text-finish" class="input">
+            <option value="auto">Automático por Nivel (Recomendado)</option>
+            <option value="gold">Oro 24K Metálico</option>
+            <option value="chrome">Cromo Platino Espejo</option>
+            <option value="holo">Holográfico Prisma 3D</option>
+            <option value="neon">Neón Emisivo (Brillo Alto)</option>
+            <option value="custom">Color Personalizado</option>
+          </select>
+
+          <label class="field-label">Color base de las letras 3D</label>
+          <div class="color-row">
+            <input id="cfg-name-color" type="color" value="#ffffff" />
+            <button class="swatch" data-target="name" data-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+            <button class="swatch" data-target="name" data-color="#ffd166" style="background:#ffd166" title="Oro"></button>
+            <button class="swatch" data-target="name" data-color="#67e8f9" style="background:#67e8f9" title="Diamante"></button>
+            <button class="swatch" data-target="name" data-color="#f472b6" style="background:#f472b6" title="Neón Rosa"></button>
+            <button class="swatch" data-target="name" data-color="#a78bfa" style="background:#a78bfa" title="Amatista"></button>
+          </div>
+
+          <label class="field-label">Relieve 3D de letras <span id="val-text-depth">0.042</span></label>
+          <input id="cfg-text-depth" type="range" min="0.015" max="0.095" step="0.005" value="0.042" />
+
+          <label class="field-label">Tamaño de letras 3D <span id="val-text-scale">1.00x</span></label>
+          <input id="cfg-text-scale" type="range" min="0.75" max="1.28" step="0.05" value="1.0" />
+        </div>
+
+        <div class="box">
+          <h3>Animación 3D y VFX por Nivel</h3>
+          <label class="field-label" for="cfg-anim">Animación de carta (Subida / Presentación)</label>
+          <div class="select-fav-row">
+            <select id="cfg-anim" class="input">
+              <option value="random">🎲 Aleatoria (Varía cada vez)</option>
+              <option value="favorites-random">❤️ Solo mis Favoritas (Aleatoria)</option>
+              <option value="capsule-tarot-reveal">💎 Revelación Tarot 180° (@insommnia__ → Ensamblaje)</option>
+              <option value="capsule-vault-flip">💎 Bóveda 360° (Frente → @insommnia__ → Frente)</option>
+              <option value="capsule-lunar-eclipse">💎 Eclipse Lunar (Zoom @insommnia__ → Giro Dorado)</option>
+              <option value="capsule-card-deal">💎 Carta Coleccionista (Reparto Tarot → Volteo)</option>
+              <option value="capsule-wing-bloom">💎 Despliegue Real de Alas + Giro 360°</option>
+              <option value="capsule-prism-orbit">💎 Órbita Prisma 720° (Doble Vista Trasera)</option>
+              <option value="capsule-laser-scan">💎 Escaneo Láser + Giro 360° Reverso</option>
+              <option value="capsule-assembly">💎 Ensamblaje Mecánico 3D (9 Piezas)</option>
+              <option value="eclipse-reveal">🛡 Eclipse 180° (Reverso → Revela)</option>
+              <option value="double-coin-spin">🛡 Moneda Imperial (Giro 720°)</option>
+              <option value="meteor-slam">🛡 Impacto Meteoro (Sacudida Cámara)</option>
+              <option value="vortex-summon">🛡 Invocación Vórtice Cósmico</option>
+              <option value="tumble-flip">🛡 Vuelta Acrobática 3D (X + Y)</option>
+              <option value="dimensional-warp">🛡 Salto Dimensional (Zoom Warp)</option>
+              <option value="pendulum-hero">🛡 Entrada Heroica 3/4 de Cine</option>
+              <option value="divine-drop">🛡 Descenso Celestial + Rebote</option>
+              <option value="royal-ascend">🛡 Ascenso Real en Espiral</option>
+              <option value="holo-flip">🛡 Giro 3D Holográfico (360°)</option>
+              <option value="prism-impact">🛡 Impacto Prisma 3D (Zoom Golpe)</option>
+            </select>
+            <button id="btn-fav-anim" class="btn-heart" title="Guardar o quitar esta animación de Favoritas">🤍</button>
+          </div>
+          <div id="fav-anim-chips" class="fav-chips" hidden></div>
+          <button id="btn-preview-anim" class="btn btn-pink">▶ Probar Animación + Explosión VFX</button>
+
+          <label class="field-label" for="cfg-mvp-transition">Transición entre MVPs (10 estilos con Reverso)</label>
+          <div class="select-fav-row">
+            <select id="cfg-mvp-transition" class="input">
+              <option value="auto-variety">🎲 Variada (Alterna los 10 estilos con Reverso)</option>
+              <option value="favorites-variety">❤️ Solo mis Transiciones Favoritas</option>
+              <option value="tarot-flip">🃏 Giro Tarot 180° (Pausa en Reverso → Nuevo MVP)</option>
+              <option value="coin-swap">🪙 Moneda Coleccionista 360° (Cámara lenta Reverso)</option>
+              <option value="orbit-swap">🌀 Órbita 3D + Reverso al Centro</option>
+              <option value="tumble-tarot">✨ Giro Diagonal 3D (Reverso + Grosor 3D)</option>
+              <option value="vault-slide">💎 Cambio de Bóveda (Baja Reverso → Sube Nuevo)</option>
+              <option value="pendulum-flip">🕰 Péndulo Real 180° (Balanceo + Reverso)</option>
+              <option value="zoom-tarot">🔭 Zoom Tarot Cine (Acercamiento @insommnia__)</option>
+              <option value="spiral-vortex">🌌 Espiral Cósmica 540° (Doble Vista Trasera)</option>
+              <option value="curtain-flip">🎭 Cortina Lateral (Cruza en Reverso → Revela)</option>
+              <option value="royal-levitate">👑 Levitación Real + Giro Halo en lo Alto</option>
+              <option value="portal-reveal">⚡ Rápida clásica (Sin pausa trasera)</option>
+            </select>
+            <button id="btn-fav-trans" class="btn-heart" title="Guardar o quitar esta transición de Favoritas">🤍</button>
+          </div>
+          <div id="fav-trans-chips" class="fav-chips" hidden></div>
+          <button id="btn-test-mvp-trans" class="btn btn-ghost btn-sm">🃏 Probar Transición al Siguiente MVP</button>
+
+          <label class="field-label">Intensidad VFX / Bloom / Partículas <span id="val-vfx">1.00x</span></label>
+          <input id="cfg-vfx" type="range" min="0.3" max="1.6" step="0.05" value="1.0" />
+
+          <label class="field-label">Color acento de aura <span id="accent-mode-txt">Auto por nivel</span></label>
+          <div class="color-row">
+            <input id="cfg-accent-color" type="color" value="#67e8f9" />
+            <button id="btn-accent-auto" class="btn btn-ghost btn-sm">Automático por nivel</button>
+          </div>
+
+          <label class="field-label">Color del humo cinematográfico <span id="smoke-mode-txt">Auto por nivel</span></label>
+          <div class="color-row">
+            <input id="cfg-smoke-color" type="color" value="#38bdf8" />
+            <button class="swatch" data-target="smoke" data-color="#dbeafe" style="background:#dbeafe" title="Niebla Plata"></button>
+            <button class="swatch" data-target="smoke" data-color="#38bdf8" style="background:#38bdf8" title="Humo Cian"></button>
+            <button class="swatch" data-target="smoke" data-color="#a855f7" style="background:#a855f7" title="Humo Cósmico"></button>
+            <button class="swatch" data-target="smoke" data-color="#ffd166" style="background:#ffd166" title="Humo Oro"></button>
+            <button class="swatch" data-target="smoke" data-color="#ff3355" style="background:#ff3355" title="Humo Rubí"></button>
+            <button id="btn-smoke-auto" class="btn btn-ghost btn-sm">Auto</button>
+          </div>
+
+          <label class="field-label" for="cfg-club-title">Nombre de tu Club</label>
+          <input id="cfg-club-title" class="input" type="text" value="CLUB DE FANS" maxlength="40" />
+        </div>
+
+        <div class="box">
+          <h3>Tiempos y Escala</h3>
+          <label class="field-label">Duración subida de nivel <span id="val-alert-dur">7.0s</span></label>
+          <input id="cfg-alert-dur" type="range" min="3" max="15" step="0.5" value="7" />
+
+          <label class="field-label">Tiempo por MVP (carrusel) <span id="val-mvp-dur">6.5s</span></label>
+          <input id="cfg-mvp-dur" type="range" min="3.5" max="20" step="0.5" value="6.5" />
+
+          <label class="field-label">Velocidad de giro 3D <span id="val-speed">1.0x</span></label>
+          <input id="cfg-speed" type="range" min="0.5" max="1.8" step="0.1" value="1.0" />
+
+          <label class="field-label">Tamaño del modelo 3D <span id="val-scale">1.00x</span></label>
+          <input id="cfg-scale" type="range" min="0.7" max="1.3" step="0.05" value="1.0" />
+        </div>
+
+        <div class="box">
+          <h3>Qué se muestra y qué no</h3>
+          <div class="toggle-list">
+            <label class="toggle"><span>Mostrar MVPs (Nv.30–50) por defecto</span><input id="cfg-show-mvp" type="checkbox" checked /></label>
+            <label class="toggle"><span>Mostrar Avatar dentro del aro 3D</span><input id="cfg-show-avatar" type="checkbox" checked /></label>
+            <label class="toggle"><span>Mostrar @usuario en 3D</span><input id="cfg-show-handle" type="checkbox" checked /></label>
+            <label class="toggle"><span>Mostrar barra superior de rango</span><input id="cfg-show-tier" type="checkbox" checked /></label>
+            <label class="toggle"><span>Mostrar "Nv. anterior ➔ Nuevo"</span><input id="cfg-show-prev" type="checkbox" checked /></label>
+            <label class="toggle"><span>Shader Holográfico sobre el modelo</span><input id="cfg-show-holo" type="checkbox" checked /></label>
+            <label class="toggle"><span>Destellos ópticos de cine (Lens Flare)</span><input id="cfg-show-glints" type="checkbox" checked /></label>
+            <label class="toggle"><span>Aura volumétrica y partículas 3D</span><input id="cfg-show-particles" type="checkbox" checked /></label>
+            <label class="toggle"><span>Humo atmosférico sutil (VFX)</span><input id="cfg-show-smoke" type="checkbox" checked /></label>
+            <label class="toggle"><span>Sonido activado</span><input id="cfg-sound" type="checkbox" checked /></label>
+            <label class="toggle"><span>Modo Cámara Limpia (oculta HUD)</span><input id="cfg-clean-cam" type="checkbox" /></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: MVPS (SISTEMA HÍBRIDO: @USUARIO + FOTO AUTO + LIVE AUTOMÁTICO + BLOQUEO) -->
+      <section class="tab-panel" data-panel="mvps">
+        <div class="box">
+          <h3>Sistema Mixto (Manual + Automático LIVE)</h3>
+          <div id="mvp-auto-status" class="tier-preview-pill">🤖 Auto-ingreso activo desde Nv. 30</div>
+          <p class="small-note">Solo escribe el <strong>@usuario y nivel</strong> (la foto real de TikTok se descarga sola). Además, en cuanto alguien suba a <strong>Nivel 30+</strong> en tu LIVE entra automáticamente y se actualiza solo.</p>
+          <label class="field-label">Nivel mínimo para entrar solo al MVP <span id="val-auto-min">Nv. 30</span></label>
+          <input id="cfg-auto-min" type="range" min="10" max="50" step="1" value="30" />
+        </div>
+
+        <div class="box">
+          <h3>Agregar MVP (Foto de Perfil Automática)</h3>
+          <div class="btn-row">
+            <input id="mvp-add-handle" class="input" type="text" placeholder="@usuario de TikTok" style="flex:1" autocomplete="off" />
+            <input id="mvp-add-level" class="input" type="number" min="1" max="50" value="35" style="width:76px" title="Nivel (1 a 50)" />
+          </div>
+          <input id="mvp-add-name" class="input" type="text" placeholder="Apodo personalizado (opcional: si lo dejas vacío usa el de TikTok)" autocomplete="off" />
+          <div id="mvp-lookup-preview" class="mvp-preview-card" hidden>
+            <img id="mvp-preview-img" class="mvp-avatar-thumb" alt="Foto perfil" />
+            <div class="mvp-row-info">
+              <strong id="mvp-preview-nick">Usuario</strong>
+              <span id="mvp-preview-sub" class="mvp-row-sub">Foto real detectada de TikTok</span>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-lookup-mvp" class="btn btn-ghost btn-sm" title="Verificar foto antes de agregar">🔍 Ver foto</button>
+            <button id="btn-add-mvp" class="btn btn-primary">+ Agregar (Foto Auto)</button>
+          </div>
+          <p id="mvp-add-msg" class="form-msg"></p>
+
+          <details class="collapse-box">
+            <summary>📋 Pegar varios a la vez (Importación rápida)</summary>
+            <p class="small-note" style="margin-bottom:6px;">Escribe un fan por línea: <code>@usuario 45</code> (la app busca todas sus fotos reales automáticamente).</p>
+            <textarea id="mvp-bulk-text" class="input" placeholder="@carlos_vip 50&#10;@luna_fan 42&#10;@diego_top 35"></textarea>
+            <button id="btn-bulk-mvp" class="btn btn-primary btn-sm" style="margin-top:8px; width:100%;">⚡ Importar todos con foto automática</button>
+          </details>
+        </div>
+
+        <div class="box">
+          <h3>MVPs Activos en Pantalla</h3>
+          <div id="mvp-list" class="mvp-list"></div>
+          <button id="btn-reset-mvps" class="btn btn-ghost btn-sm">Restaurar ejemplos de prueba</button>
+        </div>
+
+        <div id="excluded-box" class="box" hidden>
+          <h3>Eliminados / Excluidos</h3>
+          <p class="small-note">Estas personas fueron quitadas por la streamer y <strong>no volverán a entrar solas</strong> aunque aparezcan en LIVE (puedes restaurarlas aquí si quieres).</p>
+          <div id="excluded-list" class="mvp-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: CUENTA GOOGLE, RESPALDO EN LA NUBE Y ACTUALIZACIONES -->
+      <section class="tab-panel" data-panel="cloud">
+        <div class="box">
+          <h3>Cuenta de Google (Respaldo Automático)</h3>
+          <p class="small-note">Vincula tu cuenta de Google para guardar automáticamente tus <strong>configuraciones, MVPs, excluidos e historial de donadores</strong> en una carpeta privada de tu Google Drive.</p>
+
+          <div id="google-linked-panel" hidden>
+            <div class="google-profile-card">
+              <img id="google-user-pic" class="google-avatar" alt="Google" />
+              <div class="mvp-row-info">
+                <strong id="google-user-name">Cuenta Google</strong>
+                <span id="google-user-email" class="mvp-row-sub"></span>
+                <span id="google-last-sync" class="mvp-row-sub" style="color:#6ee7b7;">Sincronizado</span>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:8px;">
+              <button id="btn-google-push" class="btn btn-primary btn-sm">☁️ Guardar ahora</button>
+              <button id="btn-google-pull" class="btn btn-ghost btn-sm">⬇️ Restaurar nube</button>
+              <button id="btn-google-unlink" class="btn btn-ghost btn-sm">🔓 Salir</button>
+            </div>
+          </div>
+
+          <div id="google-unlinked-panel">
+            <a id="btn-google-link" href="/auth/google" class="btn btn-google" style="text-decoration:none;">
+              <span>G</span>
+              <span>Vincular con cuenta de Google</span>
+            </a>
+            <div id="google-setup-help" hidden style="margin-top:8px;">
+              <details class="collapse-box" open>
+                <summary>⚙️ Cómo activar Google Drive gratis (2 minutos)</summary>
+                <p class="small-note" style="margin-bottom:6px;">En <strong>Google Cloud Console → APIs y servicios → Credenciales</strong> crea un ID de cliente OAuth 2.0 (Aplicación web), activa <strong>Google Drive API</strong>, añade esta URI de redirección y coloca <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en tu archivo <code>.env</code> (o en Render):</p>
+                <code id="google-callback-uri" class="code-chip">http://localhost:3000/auth/google/callback</code>
+              </details>
+            </div>
+          </div>
+          <p id="google-msg" class="form-msg"></p>
+        </div>
+
+        <div class="box">
+          <h3>Respaldo Portátil (.json)</h3>
+          <p class="small-note">Descarga o restaura todo (configuración, MVPs e historial) en 1 archivo, incluso sin internet o antes de configurar Google.</p>
+          <div class="btn-row">
+            <button id="btn-export-json" class="btn btn-ghost btn-sm">⬇ Descargar respaldo</button>
+            <button id="btn-import-json" class="btn btn-ghost btn-sm">⬆ Restaurar archivo</button>
+            <input id="input-import-json" type="file" accept="application/json,.json" hidden />
+          </div>
+          <p id="backup-msg" class="form-msg"></p>
+        </div>
+
+        <div class="box">
+          <h3>Versión y Actualizaciones</h3>
+          <div id="version-pill" class="tier-preview-pill">Versión v2.2.0 · Comprobando…</div>
+          <p class="small-note">Cada vez que actualices animaciones, modelos 3D o estilos, el iPad detecta la nueva versión automáticamente para evitar errores de caché.</p>
+          <label class="toggle">
+            <span>Auto-actualizar iPad sin tocar</span>
+            <input id="cfg-auto-reload" type="checkbox" />
+          </label>
+          <div class="btn-row">
+            <button id="btn-check-update" class="btn btn-ghost btn-sm">🔍 Buscar actualización</button>
+            <button id="btn-hard-reload" class="btn btn-primary btn-sm">♻ Limpiar caché</button>
+          </div>
+          <p id="update-msg" class="form-msg"></p>
+        </div>
+      </section>
+
+      <!-- TAB 5: PROBAR LAS 6 PLACAS BLENDER Y SUBIDAS DE NIVEL -->
+      <section class="tab-panel" data-panel="test">
+        <div class="box">
+          <h3>Simular Subida de Nivel (Interrumpe MVPs)</h3>
+          <label class="field-label" for="sim-name">Nombre en letras 3D</label>
+          <input id="sim-name" class="input" type="text" value="ALEXANDRA" />
+          <label class="field-label">Nivel <span id="sim-lvl-val">50</span></label>
+          <input id="sim-level" type="range" min="1" max="50" step="1" value="50" />
+          <div id="sim-tier-pill" class="tier-preview-pill">Placa 6 · HOLOGRÁFICO SUPREMO (Nv. 45–50)</div>
+          <div class="btn-row">
+            <button id="btn-sim-fire" class="btn btn-pink">🚀 Disparar Subida</button>
+            <button id="btn-sim-burst" class="btn btn-ghost btn-sm">Ráfaga x3</button>
+          </div>
+        </div>
+
+        <div class="box">
+          <h3 id="quick-model-title">Probar tus 6 Modelos Blender (1 a 6)</h3>
+          <div class="quick-plaque-grid">
+            <button class="btn btn-ghost btn-sm quick-lvl" data-idx="1" data-lvl="5">1 · Nv.5 Acero Rubí</button>
+            <button class="btn btn-ghost btn-sm quick-lvl" data-idx="2" data-lvl="15">2 · Nv.15 Cristal Zafiro</button>
+            <button class="btn btn-ghost btn-sm quick-lvl" data-idx="3" data-lvl="25">3 · Nv.25 Oro 24K</button>
+            <button class="btn btn-ghost btn-sm quick-lvl" data-idx="4" data-lvl="35">4 · Nv.35 MVP Diamante</button>
+            <button class="btn btn-ghost btn-sm quick-lvl" data-idx="5" data-lvl="42">5 · Nv.42 MVP Cósmico</button>
+            <button class="btn btn-primary btn-sm quick-lvl" data-idx="6" data-lvl="50">6 · ✦ Nv.50 HOLO SUPREMO</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

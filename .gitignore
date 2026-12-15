@@ -1,0 +1,15 @@
+node_modules/
+.env
+data/google_auth.json
+data/avatars/
+data/state.json
+
+# Archivos locales de producción / Blender / video / capas IA intermedias (ya incrustadas dentro de los .glb)
+blender_project/
+videos/
+public/models/capsules/ai_parts/
+public/models/textures/*.png
+!public/models/textures/plaque_*_holo.png
+public/models/capsules/textures/*.png
+!public/models/capsules/textures/capsule_*_energy.png
+!public/models/capsules/textures/capsule_back_mask.png

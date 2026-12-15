@@ -1,0 +1,268 @@
+{
+  "plaques": [
+    {
+      "index": 1,
+      "tierMin": 1,
+      "tierMax": 9,
+      "slug": "tier1_acero_rubi",
+      "name": "FORJA ACERO RUBÍ",
+      "glbUrl": "/models/plaque_1.glb",
+      "albedoUrl": "/models/textures/plaque_1_albedo.png",
+      "holoMaskUrl": "/models/textures/plaque_1_holo.png",
+      "emissiveUrl": "/models/textures/plaque_1_emissive.png",
+      "worldWidth": 3.6489,
+      "worldHeight": 4.6,
+      "reliefDepth": 0.18,
+      "sockets": {
+        "avatar": {
+          "cx": 0.5,
+          "cy": 0.305,
+          "rx": 0.204,
+          "ry": 0.166,
+          "x3d": 0.0,
+          "y3d": 0.897,
+          "radius3d": 0.7295
+        },
+        "nameplate": {
+          "cx": 0.5,
+          "cy": 0.708,
+          "w": 0.72,
+          "h": 0.112,
+          "x3d": 0.0,
+          "y3d": -0.9568,
+          "width3d": 2.3119,
+          "height3d": 0.4019
+        },
+        "level": {
+          "cx": 0.5,
+          "cy": 0.885,
+          "rx": 0.082,
+          "ry": 0.068,
+          "x3d": 0.0,
+          "y3d": -1.771,
+          "radius3d": 0.2753
+        }
+      }
+    },
+    {
+      "index": 2,
+      "tierMin": 10,
+      "tierMax": 19,
+      "slug": "tier2_cristal_esmeralda",
+      "name": "ESCUDO CRISTAL ZAFIRO",
+      "glbUrl": "/models/plaque_2.glb",
+      "albedoUrl": "/models/textures/plaque_2_albedo.png",
+      "holoMaskUrl": "/models/textures/plaque_2_holo.png",
+      "emissiveUrl": "/models/textures/plaque_2_emissive.png",
+      "worldWidth": 4.9623,
+      "worldHeight": 4.6,
+      "reliefDepth": 0.21,
+      "sockets": {
+        "avatar": {
+          "cx": 0.5,
+          "cy": 0.386,
+          "rx": 0.134,
+          "ry": 0.144,
+          "x3d": 0.0,
+          "y3d": 0.5244,
+          "radius3d": 0.6492
+        },
+        "nameplate": {
+          "cx": 0.5,
+          "cy": 0.662,
+          "w": 0.548,
+          "h": 0.098,
+          "x3d": 0.0,
+          "y3d": -0.7452,
+          "width3d": 2.393,
+          "height3d": 0.3516
+        },
+        "level": {
+          "cx": 0.5,
+          "cy": 0.838,
+          "rx": 0.056,
+          "ry": 0.066,
+          "x3d": 0.0,
+          "y3d": -1.5548,
+          "radius3d": 0.2557
+        }
+      }
+    },
+    {
+      "index": 3,
+      "tierMin": 20,
+      "tierMax": 29,
+      "slug": "tier3_oro_imperial",
+      "name": "ORO IMPERIAL 24K",
+      "glbUrl": "/models/plaque_3.glb",
+      "albedoUrl": "/models/textures/plaque_3_albedo.png",
+      "holoMaskUrl": "/models/textures/plaque_3_holo.png",
+      "emissiveUrl": "/models/textures/plaque_3_emissive.png",
+      "worldWidth": 4.2,
+      "worldHeight": 4.6,
+      "reliefDepth": 0.22,
+      "sockets": {
+        "avatar": {
+          "cx": 0.5,
+          "cy": 0.448,
+          "rx": 0.124,
+          "ry": 0.114,
+          "x3d": 0.0,
+          "y3d": 0.2392,
+          "radius3d": 0.5104
+        },
+        "nameplate": {
+          "cx": 0.5,
+          "cy": 0.706,
+          "w": 0.55,
+          "h": 0.1,
+          "x3d": 0.0,
+          "y3d": -0.9476,
+          "width3d": 2.0328,
+          "height3d": 0.3588
+        },
+        "level": {
+          "cx": 0.5,
+          "cy": 0.865,
+          "rx": 0.054,
+          "ry": 0.058,
+          "x3d": 0.0,
+          "y3d": -1.679,
+          "radius3d": 0.2087
+        }
+      }
+    },
+    {
+      "index": 4,
+      "tierMin": 30,
+      "tierMax": 39,
+      "slug": "tier4_mvp_diamante",
+      "name": "MVP DIAMANTE CRISTAL",
+      "glbUrl": "/models/plaque_4.glb",
+      "albedoUrl": "/models/textures/plaque_4_albedo.png",
+      "holoMaskUrl": "/models/textures/plaque_4_holo.png",
+      "emissiveUrl": "/models/textures/plaque_4_emissive.png",
+      "worldWidth": 3.758,
+      "worldHeight": 4.6,
+      "reliefDepth": 0.24,
+      "sockets": {
+        "avatar": {
+          "cx": 0.5,
+          "cy": 0.478,
+          "rx": 0.122,
+          "ry": 0.102,
+          "x3d": 0.0,
+          "y3d": 0.1012,
+          "radius3d": 0.4493
+        },
+        "nameplate": {
+          "cx": 0.5,
+          "cy": 0.728,
+          "w": 0.568,
+          "h": 0.1,
+          "x3d": 0.0,
+          "y3d": -1.0488,
+          "width3d": 1.8784,
+          "height3d": 0.3588
+        },
+        "level": {
+          "cx": 0.5,
+          "cy": 0.888,
+          "rx": 0.058,
+          "ry": 0.06,
+          "x3d": 0.0,
+          "y3d": -1.7848,
+          "radius3d": 0.2005
+        }
+      }
+    },
+    {
+      "index": 5,
+      "tierMin": 40,
+      "tierMax": 44,
+      "slug": "tier5_mvp_cosmico",
+      "name": "MVP ESPECTRO CÓSMICO",
+      "glbUrl": "/models/plaque_5.glb",
+      "albedoUrl": "/models/textures/plaque_5_albedo.png",
+      "holoMaskUrl": "/models/textures/plaque_5_holo.png",
+      "emissiveUrl": "/models/textures/plaque_5_emissive.png",
+      "worldWidth": 4.2311,
+      "worldHeight": 4.6,
+      "reliefDepth": 0.25,
+      "sockets": {
+        "avatar": {
+          "cx": 0.5,
+          "cy": 0.508,
+          "rx": 0.124,
+          "ry": 0.116,
+          "x3d": 0.0,
+          "y3d": -0.0368,
+          "radius3d": 0.5142
+        },
+        "nameplate": {
+          "cx": 0.5,
+          "cy": 0.768,
+          "w": 0.518,
+          "h": 0.11,
+          "x3d": 0.0,
+          "y3d": -1.2328,
+          "width3d": 1.9287,
+          "height3d": 0.3947
+        },
+        "level": {
+          "cx": 0.5,
+          "cy": 0.886,
+          "rx": 0.066,
+          "ry": 0.062,
+          "x3d": 0.0,
+          "y3d": -1.7756,
+          "radius3d": 0.2569
+        }
+      }
+    },
+    {
+      "index": 6,
+      "tierMin": 45,
+      "tierMax": 50,
+      "slug": "tier6_mythic_holo_50",
+      "name": "HOLOGRÁFICO SUPREMO",
+      "glbUrl": "/models/plaque_6.glb",
+      "albedoUrl": "/models/textures/plaque_6_albedo.png",
+      "holoMaskUrl": "/models/textures/plaque_6_holo.png",
+      "emissiveUrl": "/models/textures/plaque_6_emissive.png",
+      "worldWidth": 4.2453,
+      "worldHeight": 4.6,
+      "reliefDepth": 0.27,
+      "sockets": {
+        "avatar": {
+          "cx": 0.5,
+          "cy": 0.502,
+          "rx": 0.105,
+          "ry": 0.095,
+          "x3d": 0.0,
+          "y3d": -0.0092,
+          "radius3d": 0.4283
+        },
+        "nameplate": {
+          "cx": 0.5,
+          "cy": 0.742,
+          "w": 0.518,
+          "h": 0.104,
+          "x3d": 0.0,
+          "y3d": -1.1132,
+          "width3d": 1.9352,
+          "height3d": 0.3732
+        },
+        "level": {
+          "cx": 0.5,
+          "cy": 0.892,
+          "rx": 0.062,
+          "ry": 0.06,
+          "x3d": 0.0,
+          "y3d": -1.8032,
+          "radius3d": 0.2421
+        }
+      }
+    }
+  ]
+}

@@ -1,10 +1,10 @@
 /**
- * Reproductor de audio Tecno/Rave con analizador FFT adaptativo (Web Audio API).
- * Detecta en vivo 3 niveles de energía:
- * - Normal Groove (bass + beat)
- * - Hard Drop (`hard` 0..1)
- * - Crazy / Acid / Snare Overdrive (`crazy` 0..1 + `snare` golpe agudo/medio)
- * Para disparar coreografías rave variadas y locas en las partes más intensas de la canción!
+ * Reproductor de audio Tecno/Rave con analizador FFT de Contraste Dinámico (Web Audio API).
+ * Calibra la energía contra el PICO REAL móvil de la propia canción (`rollingPeak`),
+ * separando claramente 3 zonas para que los drops se sientan con fuerza brutal sin saturar:
+ * - Zona 1 (Suave / Subida): `hard = 0`, `crazy = 0` -> movimiento sutil y limpio.
+ * - Zona 2 (Groove medio): `hard = 0.2..0.5`, `crazy = 0` -> bote rítmico ordenado.
+ * - Zona 3 (Drop MUY HARD >= 88% del pico): `hard -> 1.0`, `crazy -> 1.0` -> explosión de fuerza!
  */
 export class TechnoRavePlayer {
   constructor(src = '/audio/tecno-rave.mp3') {
@@ -25,7 +25,7 @@ export class TechnoRavePlayer {
     this.lastSnareTs = 0;
 
     this.shortEnergy = 0;
-    this.longEnergy = 0.28;
+    this.rollingPeak = 0.55;
     this.hardIntensity = 0;
     this.crazyIntensity = 0;
     this.lastFallbackBeatIdx = -1;
@@ -49,7 +49,7 @@ export class TechnoRavePlayer {
           const source = this.ctx.createMediaElementSource(this.audio);
           this.analyser = this.ctx.createAnalyser();
           this.analyser.fftSize = 256;
-          this.analyser.smoothingTimeConstant = 0.54;
+          this.analyser.smoothingTimeConstant = 0.58;
           source.connect(this.analyser);
           this.analyser.connect(this.ctx.destination);
           this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
@@ -80,7 +80,7 @@ export class TechnoRavePlayer {
         this.hardIntensity = 0;
         this.crazyIntensity = 0;
         this.shortEnergy = 0;
-        this.longEnergy = 0.28;
+        this.rollingPeak = 0.55;
         this.bassAvg = 0.30;
         this.midHighAvg = 0.22;
         this.lastBeatTs = 0;
@@ -124,57 +124,61 @@ export class TechnoRavePlayer {
       let highSum = 0;
       for (let i = 32; i < 80; i++) highSum += this.freqData[i];
 
-      const bass = Math.min(1, subSum / (6 * 215));
-      const mid = Math.min(1, midSum / (26 * 185));
-      const high = Math.min(1, highSum / (48 * 150));
-      const midHigh = mid * 0.6 + high * 0.4;
+      const bass = Math.min(1, subSum / (6 * 220));
+      const mid = Math.min(1, midSum / (26 * 192));
+      const high = Math.min(1, highSum / (48 * 158));
+      const midHigh = mid * 0.62 + high * 0.38;
 
-      // 1. Detector adaptativo de bombo (kick)
+      // 1. Detector de bombo (kick) limpio y rítmico
       const sinceLast = now - this.lastBeatTs;
-      const isSpike = bass > this.bassAvg * 1.05 && bass > 0.25 && sinceLast > 280;
-      const isRhythmPulse = bass > 0.22 && sinceLast > 440;
-      this.bassAvg = this.bassAvg * 0.87 + bass * 0.13;
+      const isSpike = bass > this.bassAvg * 1.07 && bass > 0.28 && sinceLast > 310;
+      const isRhythmPulse = bass > 0.26 && sinceLast > 455;
+      this.bassAvg = this.bassAvg * 0.88 + bass * 0.12;
 
       if (isSpike || isRhythmPulse) {
         this.beatHold = 1.0;
         this.beatCount += 1;
         this.lastBeatTs = now;
       } else {
-        this.beatHold = Math.max(0, this.beatHold - 0.095);
+        this.beatHold = Math.max(0, this.beatHold - 0.10);
       }
 
-      // 2. Detector de caja / synth loco (snare / acid hit en medios y agudos)
+      // 2. Golpes de caja / synth marcados (solo picos reales)
       const sinceSnare = now - this.lastSnareTs;
-      if (midHigh > this.midHighAvg * 1.12 && midHigh > 0.28 && sinceSnare > 140) {
+      if (midHigh > this.midHighAvg * 1.18 && midHigh > 0.34 && sinceSnare > 200) {
         this.snareHold = 1.0;
         this.lastSnareTs = now;
       } else {
-        this.snareHold = Math.max(0, this.snareHold - 0.14);
+        this.snareHold = Math.max(0, this.snareHold - 0.15);
       }
-      this.midHighAvg = this.midHighAvg * 0.86 + midHigh * 0.14;
+      this.midHighAvg = this.midHighAvg * 0.88 + midHigh * 0.12;
 
-      // 3. Energía dinámica: Normal vs Hard Drop vs Crazy Overdrive
-      const instantEnergy = bass * 0.50 + mid * 0.30 + high * 0.20;
-      this.shortEnergy = this.shortEnergy * 0.80 + instantEnergy * 0.20;
-      this.longEnergy = this.longEnergy * 0.988 + instantEnergy * 0.012;
+      // 3. Contraste dinámico calibrado contra el PICO REAL de la pista!
+      const instantEnergy = bass * 0.54 + mid * 0.28 + high * 0.18;
+      this.shortEnergy = this.shortEnergy * 0.84 + instantEnergy * 0.16;
+      // El pico móvil sube al instante con los drops fuertes y decae muy despacio para mantener referencia real
+      if (this.shortEnergy > this.rollingPeak) {
+        this.rollingPeak = this.shortEnergy;
+      } else {
+        this.rollingPeak = Math.max(0.48, this.rollingPeak * 0.9985);
+      }
 
-      const isHardNow =
-        (this.shortEnergy > 0.45 && bass > 0.50) ||
-        (this.shortEnergy > this.longEnergy * 1.10 && bass > 0.42);
-      const targetHard = isHardNow
-        ? Math.min(1, 0.65 + Math.max(0, this.shortEnergy - 0.42) * 1.5)
-        : Math.max(0, (this.shortEnergy - 0.30) * 0.9);
-      this.hardIntensity += (targetHard - this.hardIntensity) * (targetHard > this.hardIntensity ? 0.20 : 0.055);
+      const ratio = this.shortEnergy / Math.max(0.45, this.rollingPeak);
 
-      // Crazy sube cuando explotan synth + agudos + bajos juntos (las partes más locas de la pista!)
-      const isCrazyNow =
-        (midHigh > 0.44 && bass > 0.48) ||
-        (this.shortEnergy > this.longEnergy * 1.18 && midHigh > 0.36) ||
-        (this.shortEnergy > 0.58);
-      const targetCrazy = isCrazyNow
-        ? Math.min(1, 0.72 + Math.max(0, midHigh - 0.40) * 1.4)
-        : Math.max(0, (this.hardIntensity - 0.55) * 0.9);
-      this.crazyIntensity += (targetCrazy - this.crazyIntensity) * (targetCrazy > this.crazyIntensity ? 0.22 : 0.05);
+      // Zona 1 (<0.74): sutil | Zona 2 (0.74..0.88): groove medio | Zona 3 (>=0.88 + bajo fuerte): DROP HARD!
+      let targetHard = 0;
+      if (ratio >= 0.88 && bass > 0.54) {
+        targetHard = Math.min(1, 0.72 + (ratio - 0.88) * 2.4);
+      } else if (ratio >= 0.74 && bass > 0.42) {
+        targetHard = ((ratio - 0.74) / 0.14) * 0.48;
+      }
+      this.hardIntensity += (targetHard - this.hardIntensity) * (targetHard > this.hardIntensity ? 0.16 : 0.065);
+
+      // Crazy SOLO se enciende en los momentos verdaderamente explosivos (ratio >= 0.91 y synth/bajo al máximo)
+      const targetCrazy = (ratio >= 0.91 && bass > 0.58 && midHigh > 0.42)
+        ? Math.min(1, 0.65 + (ratio - 0.91) * 3.8)
+        : 0;
+      this.crazyIntensity += (targetCrazy - this.crazyIntensity) * (targetCrazy > this.crazyIntensity ? 0.18 : 0.075);
 
       return {
         bass,
@@ -188,7 +192,7 @@ export class TechnoRavePlayer {
       };
     }
 
-    // Fallback rítmico 138 BPM con alternancia Normal -> Hard -> Crazy
+    // Fallback 138 BPM con contraste claro: 16 tiempos suaves -> 8 medios -> 8 HARD DROP
     const beatFloat = elapsedSec * (138 / 60);
     const beatIdx = Math.floor(beatFloat);
     const bpmPhase = beatFloat - beatIdx;
@@ -199,12 +203,12 @@ export class TechnoRavePlayer {
     const kick = Math.pow(Math.max(0, 1 - bpmPhase * 3.4), 2.0);
     const snare = Math.pow(Math.max(0, 1 - (((beatFloat * 2 + 0.5) % 1) * 4.5)), 2.2);
     const cycle = beatIdx % 32;
-    const hardPhase = cycle >= 8 ? 0.85 : 0.25;
-    const crazyPhase = cycle >= 16 ? 0.95 : (cycle >= 8 ? 0.45 : 0.10);
+    const hardPhase = cycle >= 24 ? 0.95 : (cycle >= 16 ? 0.40 : 0.08);
+    const crazyPhase = cycle >= 24 ? 0.85 : 0.0;
     return {
-      bass: 0.28 + kick * (0.56 + hardPhase * 0.16),
-      mid: 0.24 + snare * (0.48 + crazyPhase * 0.22),
-      high: snare * 0.70,
+      bass: 0.24 + kick * (0.45 + hardPhase * 0.30),
+      mid: 0.20 + snare * (0.35 + crazyPhase * 0.35),
+      high: snare * (0.30 + crazyPhase * 0.45),
       beat: kick,
       snare,
       beatCount: this.beatCount,

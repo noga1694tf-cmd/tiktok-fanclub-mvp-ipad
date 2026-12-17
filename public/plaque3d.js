@@ -152,6 +152,24 @@ export class BlenderPlaqueEngine {
     this.plaquePivot.add(this.orbitShardsGroup);
     this.orbitShards = [];
 
+    // Contenedor dedicado para el Podio Real 3D de 4 piezas (Pillar_1 Oro, Pillar_2 Plata, Pillar_3 Bronce, Crown_Top)
+    this.podiumGroup = new THREE.Group();
+    this.podiumGroup.visible = false;
+    this.plaquePivot.add(this.podiumGroup);
+    this.podiumMode = false;
+    this.podiumMeta = null;
+    this.podiumEntry = null;
+    this.podiumDynamicNodes = [];
+    this.podiumAnim = {
+      active: false,
+      elapsed: 0,
+      fired3: false,
+      fired2: false,
+      fired1: false,
+      firedCrown: false,
+      onRankReveal: null
+    };
+
     this.holoUniforms = {
       uTime: { value: 0 },
       uStrength: { value: 0.45 },
@@ -2595,6 +2613,15 @@ export class BlenderPlaqueEngine {
   }
 
   async updatePlaque({ person, config, isLevelUp = false }) {
+    if (this.podiumMode) {
+      this.podiumMode = false;
+      this.podiumAnim.active = false;
+      this.podiumGroup.visible = false;
+      this.modelContainer.visible = true;
+      this.dynamicLayer.visible = true;
+      this.orbitShardsGroup.visible = true;
+      this.clearPodiumDynamicNodes();
+    }
     this.currentRenderState = { person, config, isLevelUp };
     const collection = config.activeCollection === 'capsules' ? 'capsules' : 'plaques';
     const collectionChanged = this.activeCollection !== collection;
@@ -3295,6 +3322,520 @@ export class BlenderPlaqueEngine {
 
   setSpeed(speed) {
     this.speed = Math.max(0.5, Math.min(1.8, Number(speed) || 1.0));
+  }
+
+  // =========================================================================
+  // PODIO REAL 3D (ORO 24K #1 + PLATA #2 + BRONCE #3 + CORONA FLOTANTE)
+  // =========================================================================
+  async ensurePodiumLoaded() {
+    if (this.podiumEntry && this.podiumMeta) return this.podiumEntry;
+    const vQuery = this.assetVersion ? `?v=${encodeURIComponent(this.assetVersion)}` : '';
+    const metaRes = await fetch(`/models/podium/podium_meta.json${vQuery}`);
+    this.podiumMeta = await metaRes.json();
+
+    const gltf = await this.gltfLoader.loadAsync(`${this.podiumMeta.model}${vQuery}`);
+    const root = gltf.scene;
+    const partsMap = {};
+
+    root.traverse((obj) => {
+      if (obj.isMesh) {
+        const name = obj.name || '';
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!m) continue;
+          m.transparent = true;
+          m.alphaTest = 0.08;
+          m.side = THREE.DoubleSide;
+          if (typeof m.envMapIntensity === 'number') m.envMapIntensity = 0.92;
+          if (typeof m.roughness === 'number') m.roughness = Math.max(0.20, m.roughness);
+        }
+        // Guardar la posición base exacta de Blender para animar subidas/flotación limpiamente
+        obj.userData.basePos = obj.position.clone();
+        obj.userData.baseRot = obj.rotation.clone();
+        obj.userData.baseScale = obj.scale.clone();
+        partsMap[name] = obj;
+      }
+    });
+
+    this.podiumGroup.clear();
+    this.podiumGroup.add(root);
+    this.podiumEntry = { root, partsMap };
+    return this.podiumEntry;
+  }
+
+  preloadRoyalPodium() {
+    this.ensurePodiumLoaded().catch(() => {});
+  }
+
+  clearPodiumDynamicNodes() {
+    for (const node of this.podiumDynamicNodes) {
+      if (node.parent) node.parent.remove(node);
+      node.traverse((ch) => {
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material) {
+          const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+          for (const m of mats) {
+            if (m.map && m.map.userData?.disposeOnClear) m.map.dispose();
+            m.dispose();
+          }
+        }
+      });
+    }
+    this.podiumDynamicNodes = [];
+  }
+
+  /**
+   * Crea una placa de nombre de ALTO CONTRASTE súper legible en cámara sobre el nameplate de cada pilar
+   * (soporta 100% Emojis a color + Unicode de TikTok, 0 símbolos "?").
+   */
+  createPodiumNameBanner(rawName, rank, accentHex, accentHex2, fontFamily = 'Cinzel') {
+    const clean = this.cleanDisplayString(rawName || `TOP #${rank}`, 22) || `TOP #${rank}`;
+    const cssFont = this.resolveCssFontFamily(fontFamily);
+    const fontStack = `'${cssFont}', 'Montserrat', 'Segoe UI', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif`;
+
+    const cw = 960;
+    const ch = 260;
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const ctx = c.getContext('2d');
+
+    // Fondo obsidiana biselado con borde metálico brillante (oro/plata/bronce) para máxima legibilidad en cámara!
+    const pad = 14;
+    const cut = 34;
+    ctx.beginPath();
+    ctx.moveTo(pad + cut, pad);
+    ctx.lineTo(cw - pad - cut, pad);
+    ctx.lineTo(cw - pad, ch * 0.5);
+    ctx.lineTo(cw - pad - cut, ch - pad);
+    ctx.lineTo(pad + cut, ch - pad);
+    ctx.lineTo(pad, ch * 0.5);
+    ctx.closePath();
+
+    const bgGrad = ctx.createLinearGradient(0, pad, 0, ch - pad);
+    bgGrad.addColorStop(0, 'rgba(10, 14, 28, 0.96)');
+    bgGrad.addColorStop(0.5, 'rgba(5, 7, 16, 0.98)');
+    bgGrad.addColorStop(1, 'rgba(14, 18, 34, 0.96)');
+    ctx.fillStyle = bgGrad;
+    ctx.fill();
+
+    const borderGrad = ctx.createLinearGradient(0, 0, cw, ch);
+    borderGrad.addColorStop(0, '#ffffff');
+    borderGrad.addColorStop(0.35, accentHex);
+    borderGrad.addColorStop(0.7, accentHex2);
+    borderGrad.addColorStop(1, '#ffffff');
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = borderGrad;
+    ctx.stroke();
+
+    // Auto-ajustar tamaño de letra para llenar casi todo el cartelón sin cortarse
+    const maxTextW = cw - 110;
+    let fontSize = rank === 1 ? 112 : 102;
+    ctx.font = `900 ${fontSize}px ${fontStack}`;
+    let measured = ctx.measureText(clean).width;
+    if (measured > maxTextW) {
+      fontSize = Math.max(46, Math.floor(fontSize * (maxTextW / measured)));
+      ctx.font = `900 ${fontSize}px ${fontStack}`;
+      measured = ctx.measureText(clean).width;
+    }
+
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const graphemes = this.splitGraphemes(clean);
+    let curX = (cw - measured) * 0.5;
+    const cy = ch * 0.52;
+
+    const txtGrad = ctx.createLinearGradient(0, cy - fontSize * 0.55, 0, cy + fontSize * 0.55);
+    txtGrad.addColorStop(0, '#ffffff');
+    txtGrad.addColorStop(0.55, rank === 1 ? '#fef08a' : '#f1f5f9');
+    txtGrad.addColorStop(1, accentHex);
+
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(6, fontSize * 0.10);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 12;
+
+    for (const g of graphemes) {
+      const gw = ctx.measureText(g).width;
+      if (this.isEmojiGrapheme(g)) {
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(g, curX, cy);
+        ctx.restore();
+      } else {
+        ctx.strokeText(g, curX, cy);
+        ctx.fillStyle = txtGrad;
+        ctx.fillText(g, curX, cy);
+      }
+      curX += gw;
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    tex.userData = { disposeOnClear: true };
+
+    const worldW = rank === 1 ? 1.54 : 1.38;
+    const worldH = worldW * (ch / cw);
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(worldW, worldH),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.04, toneMapped: false })
+    );
+    mesh.renderOrder = 10;
+    return mesh;
+  }
+
+  /**
+   * Crea el emblema luminoso gigante de Puesto (#1/#2/#3) + Puntaje (ej. 24,800 PTS) en la columna de mármol
+   * para que sea 100% legible a distancia en la transmisión de TikTok LIVE!
+   */
+  createPodiumScoreCard(rank, scoreText, accentHex, accentHex2) {
+    const cw = 540;
+    const ch = 460;
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const ctx = c.getContext('2d');
+
+    // Fondo sutil oscuro redondeado para contraste cristalino sobre el mármol del pilar
+    const pad = 18;
+    const r = 34;
+    ctx.beginPath();
+    ctx.roundRect(pad, pad, cw - pad * 2, ch - pad * 2, r);
+    const bg = ctx.createLinearGradient(0, pad, 0, ch - pad);
+    bg.addColorStop(0, 'rgba(6, 9, 20, 0.86)');
+    bg.addColorStop(1, 'rgba(10, 14, 28, 0.90)');
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = accentHex;
+    ctx.stroke();
+
+    // Número gigante de puesto (#1 / #2 / #3)
+    const rankStr = `#${rank}`;
+    ctx.font = `900 185px 'Cinzel', 'Montserrat', sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const rGrad = ctx.createLinearGradient(0, 70, 0, 265);
+    rGrad.addColorStop(0, '#ffffff');
+    rGrad.addColorStop(0.42, accentHex);
+    rGrad.addColorStop(1, accentHex2);
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+    ctx.shadowColor = accentHex;
+    ctx.shadowBlur = 24;
+    ctx.strokeText(rankStr, cw * 0.5, 168);
+    ctx.fillStyle = rGrad;
+    ctx.fillText(rankStr, cw * 0.5, 168);
+
+    // Línea divisoria brillante
+    ctx.shadowBlur = 0;
+    const lineGrad = ctx.createLinearGradient(60, 0, cw - 60, 0);
+    lineGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    lineGrad.addColorStop(0.5, accentHex);
+    lineGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = lineGrad;
+    ctx.fillRect(60, 272, cw - 120, 4);
+
+    // Puntaje / Monedas / Taps bien grandes y blancos
+    const cleanScore = String(scoreText || '').toUpperCase().slice(0, 18);
+    let sFont = 76;
+    ctx.font = `900 ${sFont}px 'Montserrat', 'Orbitron', sans-serif`;
+    const mw = ctx.measureText(cleanScore).width;
+    if (mw > cw - 72) {
+      sFont = Math.max(40, Math.floor(sFont * ((cw - 72) / mw)));
+      ctx.font = `900 ${sFont}px 'Montserrat', 'Orbitron', sans-serif`;
+    }
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+    ctx.strokeText(cleanScore, cw * 0.5, 354);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(cleanScore, cw * 0.5, 354);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    tex.userData = { disposeOnClear: true };
+
+    const worldW = rank === 1 ? 0.96 : 0.86;
+    const worldH = worldW * (ch / cw);
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(worldW, worldH),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.04, toneMapped: false })
+    );
+    mesh.renderOrder = 9;
+    return mesh;
+  }
+
+  triggerPodiumBurstAt(worldX, worldY, colorA, colorB, strong = false) {
+    this.bloomImpulse = Math.max(this.bloomImpulse, strong ? 0.22 : 0.14);
+    if (strong) this.cameraShake = Math.max(this.cameraShake, 0.15);
+    this.auraUniforms.uBurst.value = Math.max(this.auraUniforms.uBurst.value, strong ? 1.0 : 0.65);
+
+    const cList = [new THREE.Color(colorA), new THREE.Color(colorB), new THREE.Color('#ffffff')];
+    for (let i = 0; i < this.burstCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (strong ? 2.6 : 1.8) + Math.random() * (strong ? 4.4 : 2.8);
+      this.burstPositions[i * 3] = worldX + (Math.random() - 0.5) * 0.9;
+      this.burstPositions[i * 3 + 1] = worldY + (Math.random() - 0.5) * 1.0;
+      this.burstPositions[i * 3 + 2] = 0.45;
+      this.burstVelocities[i * 3] = Math.cos(ang) * spd;
+      this.burstVelocities[i * 3 + 1] = Math.sin(ang) * spd + (strong ? 1.4 : 0.9);
+      this.burstVelocities[i * 3 + 2] = (Math.random() - 0.3) * 2.2;
+      const col = cList[i % cList.length];
+      this.burstColors[i * 3] = col.r;
+      this.burstColors[i * 3 + 1] = col.g;
+      this.burstColors[i * 3 + 2] = col.b;
+    }
+    this.burstPoints.geometry.attributes.position.needsUpdate = true;
+    this.burstPoints.geometry.attributes.color.needsUpdate = true;
+    this.burstLife = 1.0;
+  }
+
+  /**
+   * Activa el Podio Real 3D de 4 piezas con los Top 3 ganadores (fotos, nombres grandes y puntajes)
+   * y dispara la animación escalonada: #3 Bronce -> #2 Plata -> #1 Oro + Corona Real Flotante!
+   */
+  async showRoyalPodium(items, config, { onRankReveal = null } = {}) {
+    const entry = await this.ensurePodiumLoaded();
+    this.clearPodiumDynamicNodes();
+
+    this.podiumMode = true;
+    this.modelContainer.visible = false;
+    this.dynamicLayer.visible = false;
+    this.orbitShardsGroup.visible = false;
+    this.podiumGroup.visible = true;
+    this.plaquePivot.visible = true;
+
+    // Fondo imperial dorado + azul real + púrpura
+    this.auraUniforms.uMode.value = 5;
+    this.auraUniforms.uColor1.value.set('#ffd166');
+    this.auraUniforms.uColor2.value.set('#38bdf8');
+    this.auraUniforms.uColor3.value.set('#c084fc');
+    this.rimLeft.color.set('#7dd3fc');
+    this.rimRight.color.set('#ffd166');
+
+    this.activePlaqueW = this.podiumMeta.worldWidth || 4.55;
+    this.activePlaqueH = this.podiumMeta.worldHeight || 5.05;
+    this.updateCameraFit();
+
+    const byRank = {};
+    for (const item of items || []) {
+      const r = Number(item?.rank) || 0;
+      if (r >= 1 && r <= 3) byRank[String(r)] = item;
+    }
+
+    for (const rankStr of ['1', '2', '3']) {
+      const slot = this.podiumMeta.slots[rankStr];
+      const pillarMesh = entry.partsMap[slot?.pillar];
+      if (!slot || !pillarMesh) continue;
+
+      const winner = byRank[rankStr] || null;
+      const rankNum = Number(rankStr);
+      const zFront = (slot.zSurface || 0.14) + 0.045;
+
+      // 1) AVATAR CIRCULAR SÚPER NÍTIDO DENTRO DEL MEDALLÓN DEL PILAR
+      const av = slot.avatar;
+      const firstG = winner ? (this.splitGraphemes((winner.nickname || winner.username || rankStr).trim())[0] || rankStr) : rankStr;
+      const initial = this.isEmojiGrapheme(firstG) ? firstG : firstG.toUpperCase();
+      const palTmp = { c1: slot.accent, c2: slot.accent2, c3: '#ffffff', metal: '#f8fafc' };
+      let avTex = this.buildFallbackAvatarTexture(winner ? initial : `#${rankNum}`, palTmp, slot.accent);
+      let isRealPhoto = false;
+
+      if (winner?.avatarUrl) {
+        try {
+          if (this.avatarTexCache.has(winner.avatarUrl)) {
+            avTex = this.avatarTexCache.get(winner.avatarUrl);
+            isRealPhoto = true;
+          } else {
+            const loadedTex = await this.texLoader.loadAsync(winner.avatarUrl);
+            loadedTex.colorSpace = THREE.SRGBColorSpace;
+            this.avatarTexCache.set(winner.avatarUrl, loadedTex);
+            avTex = loadedTex;
+            isRealPhoto = true;
+          }
+        } catch { /* usar fallback inicial */ }
+      }
+
+      const avMesh = new THREE.Mesh(
+        new THREE.CircleGeometry(av.radius3d * 0.99, 64),
+        new THREE.MeshBasicMaterial({ map: avTex, color: isRealPhoto ? 0xffffff : 0xf1f5f9, toneMapped: false })
+      );
+      avMesh.position.set(av.lx, av.ly, zFront);
+      avMesh.renderOrder = 8;
+      pillarMesh.add(avMesh);
+      this.podiumDynamicNodes.push(avMesh);
+
+      // Aro luminoso delgado alrededor de la foto para que brille en cámara
+      const ringMesh = new THREE.Mesh(
+        new THREE.RingGeometry(av.radius3d * 0.96, av.radius3d * 1.05, 64),
+        new THREE.MeshBasicMaterial({ color: slot.accent, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+      );
+      ringMesh.position.set(av.lx, av.ly, zFront + 0.008);
+      ringMesh.renderOrder = 9;
+      pillarMesh.add(ringMesh);
+      this.podiumDynamicNodes.push(ringMesh);
+
+      if (winner) {
+        // 2) CARTELÓN DE NOMBRE ULTRA VISIBLE (CON EMOJIS A COLOR + UNICODE!)
+        const nm = slot.nameplate;
+        const nameBanner = this.createPodiumNameBanner(
+          winner.nickname || winner.username || `TOP #${rankNum}`,
+          rankNum,
+          slot.accent,
+          slot.accent2,
+          config?.fontFamily || 'Cinzel'
+        );
+        nameBanner.position.set(nm.lx, nm.ly, zFront + 0.055);
+        pillarMesh.add(nameBanner);
+        this.podiumDynamicNodes.push(nameBanner);
+
+        // 3) EMBLEMA GIGANTE DE PUESTO (#1/#2/#3) + PUNTAJE SOBRE LA COLUMNA DE MÁRMOL
+        const sh = slot.shaft;
+        const scoreCard = this.createPodiumScoreCard(
+          rankNum,
+          winner.subtitle || `${Number(winner.score || 0).toLocaleString('es-MX')} PTS`,
+          slot.accent,
+          slot.accent2
+        );
+        scoreCard.position.set(sh.lx, sh.ly + 0.02, zFront + 0.045);
+        pillarMesh.add(scoreCard);
+        this.podiumDynamicNodes.push(scoreCard);
+      }
+    }
+
+    // Preparar posiciones iniciales ocultas abajo/arriba para la entrada cinematográfica #3 -> #2 -> #1 + Corona!
+    const pm = entry.partsMap;
+    for (const k of ['Pillar_3', 'Pillar_2', 'Pillar_1']) {
+      if (pm[k]) {
+        pm[k].position.copy(pm[k].userData.basePos);
+        pm[k].position.y -= 6.4;
+        pm[k].scale.setScalar(0.86);
+        pm[k].visible = false;
+      }
+    }
+    if (pm.Crown_Top) {
+      pm.Crown_Top.position.copy(pm.Crown_Top.userData.basePos);
+      pm.Crown_Top.position.y += 3.8;
+      pm.Crown_Top.scale.setScalar(0.5);
+      pm.Crown_Top.visible = false;
+    }
+
+    this.podiumAnim = {
+      active: true,
+      elapsed: 0,
+      fired3: false,
+      fired2: false,
+      fired1: false,
+      firedCrown: false,
+      onRankReveal
+    };
+  }
+
+  hideRoyalPodium() {
+    if (!this.podiumMode) return;
+    this.podiumMode = false;
+    this.podiumAnim.active = false;
+    this.podiumGroup.visible = false;
+    this.modelContainer.visible = true;
+    this.dynamicLayer.visible = true;
+    this.orbitShardsGroup.visible = true;
+    this.clearPodiumDynamicNodes();
+    if (this.currentRenderState) {
+      this.updatePlaque(this.currentRenderState);
+    }
+  }
+
+  updatePodiumAnimation(realDt) {
+    if (!this.podiumMode || !this.podiumEntry) return;
+    const pm = this.podiumEntry.partsMap;
+    const a = this.podiumAnim;
+    a.elapsed += realDt;
+    const t = a.elapsed;
+
+    const easeOutBack = (x) => {
+      const c1 = 1.45;
+      const c3 = c1 + 1;
+      const k = Math.max(0, Math.min(1, x));
+      return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2);
+    };
+
+    // 1) PILAR #3 BRONCE (DERECHA): t = 0.05s -> 1.15s
+    if (pm.Pillar_3) {
+      if (t >= 0.05) {
+        pm.Pillar_3.visible = true;
+        if (!a.fired3) {
+          a.fired3 = true;
+          this.triggerPodiumBurstAt(1.42, 0.1, '#f0abfc', '#fb923c', false);
+          if (a.onRankReveal) a.onRankReveal(3);
+        }
+        const p3 = Math.min(1, (t - 0.05) / 1.05);
+        const e3 = easeOutBack(p3);
+        pm.Pillar_3.position.y = pm.Pillar_3.userData.basePos.y - (1 - e3) * 5.8;
+        pm.Pillar_3.scale.setScalar(0.88 + 0.12 * Math.min(1, p3 * 1.4));
+      }
+    }
+
+    // 2) PILAR #2 PLATA (IZQUIERDA): t = 1.35s -> 2.45s
+    if (pm.Pillar_2) {
+      if (t >= 1.35) {
+        pm.Pillar_2.visible = true;
+        if (!a.fired2) {
+          a.fired2 = true;
+          this.triggerPodiumBurstAt(-1.42, 0.3, '#7dd3fc', '#38bdf8', false);
+          if (a.onRankReveal) a.onRankReveal(2);
+        }
+        const p2 = Math.min(1, (t - 1.35) / 1.05);
+        const e2 = easeOutBack(p2);
+        pm.Pillar_2.position.y = pm.Pillar_2.userData.basePos.y - (1 - e2) * 5.8;
+        pm.Pillar_2.scale.setScalar(0.88 + 0.12 * Math.min(1, p2 * 1.4));
+      }
+    }
+
+    // 3) PILAR #1 ORO IMPERIAL 24K (CENTRO): t = 2.65s -> 3.80s
+    if (pm.Pillar_1) {
+      if (t >= 2.65) {
+        pm.Pillar_1.visible = true;
+        if (!a.fired1) {
+          a.fired1 = true;
+          this.triggerPodiumBurstAt(0, 0.5, '#ffd166', '#f59e0b', true);
+          if (a.onRankReveal) a.onRankReveal(1);
+        }
+        const p1 = Math.min(1, (t - 2.65) / 1.10);
+        const e1 = easeOutBack(p1);
+        pm.Pillar_1.position.y = pm.Pillar_1.userData.basePos.y - (1 - e1) * 6.2;
+        pm.Pillar_1.scale.setScalar(0.88 + 0.12 * Math.min(1, p1 * 1.4));
+      }
+    }
+
+    // 4) CORONA REAL FLOTANTE: desciende girando en t = 3.15s -> 4.35s y luego flota majestuosa sobre el #1!
+    if (pm.Crown_Top) {
+      if (t >= 3.15) {
+        pm.Crown_Top.visible = true;
+        if (!a.firedCrown) {
+          a.firedCrown = true;
+          this.bloomImpulse = 0.22;
+        }
+        const pc = Math.min(1, (t - 3.15) / 1.15);
+        const ec = easeOutBack(pc);
+        const hoverY = pc >= 1 ? Math.sin((t - 4.30) * 2.4) * 0.085 : 0;
+        pm.Crown_Top.position.y = pm.Crown_Top.userData.basePos.y + (1 - ec) * 3.4 + hoverY;
+        pm.Crown_Top.rotation.y = (1 - Math.min(1, pc)) * Math.PI * 2 + (pc >= 1 ? Math.sin((t - 4.30) * 1.6) * 0.16 : 0);
+        pm.Crown_Top.scale.setScalar(0.65 + 0.35 * Math.min(1, pc * 1.3));
+      }
+    }
+
+    // 5) DESTAQUE SECUENCIAL SUAVE (t > 4.5s): resalta #3 -> #2 -> #1 con pulso sutil para que se lean perfecto!
+    if (t > 4.5) {
+      const cycle = (t - 4.5) % 6.0;
+      const boost3 = cycle < 1.8 ? Math.sin((cycle / 1.8) * Math.PI) * 0.045 : 0;
+      const boost2 = cycle >= 1.8 && cycle < 3.6 ? Math.sin(((cycle - 1.8) / 1.8) * Math.PI) * 0.045 : 0;
+      const boost1 = cycle >= 3.6 ? Math.sin(((cycle - 3.6) / 2.4) * Math.PI) * 0.055 : 0;
+      if (pm.Pillar_3) pm.Pillar_3.scale.setScalar(1.0 + boost3);
+      if (pm.Pillar_2) pm.Pillar_2.scale.setScalar(1.0 + boost2);
+      if (pm.Pillar_1) pm.Pillar_1.scale.setScalar(1.0 + boost1);
+    }
   }
 
   bindPointer() {
@@ -4040,9 +4581,9 @@ export class BlenderPlaqueEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // Giro suave al reverso artístico (@insommnia__): manual desde Studio O automático cada ~16s en modo Cápsulas!
+    // Giro suave al reverso artístico (@insommnia__): manual desde Studio O automático cada ~16s en modo Cápsulas (nunca en modo Podio!)
     let targetBackFlip = 0;
-    if (this.activeCollection === 'capsules') {
+    if (this.activeCollection === 'capsules' && !this.podiumMode) {
       if (this.manualBackFlip) {
         targetBackFlip = Math.PI;
       } else if (this.capsuleState.autoFlip && !this.entrance.active && !this.mvpTransition.active && !this.pointerActive) {
@@ -4069,12 +4610,15 @@ export class BlenderPlaqueEngine {
       baseS * extraScale * raveScaleZ
     );
     this.updateCapsuleArticulation(dt, realDt);
+    this.updatePodiumAnimation(realDt);
     this.plaquePivot.updateMatrixWorld(true);
     this.updateRotoscopeClipPlanes();
 
     // Ocultar capa frontal (letras/avatar/destellos) cuando el emblema muestra su reverso 180° para 0 sangrado trasero!
     const frontFacing = Math.cos(this.plaquePivot.rotation.y) * Math.cos(this.plaquePivot.rotation.x);
-    this.dynamicLayer.visible = frontFacing > -0.02;
+    if (!this.podiumMode) {
+      this.dynamicLayer.visible = frontFacing > -0.02;
+    }
     const frontVis = Math.max(0, Math.min(1, (frontFacing - 0.08) / 0.25));
 
     this.sweepLight.position.x = Math.sin(this.t * 1.35) * 4.2;

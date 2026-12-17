@@ -1,0 +1,102 @@
+{
+  "model": "/models/podium/royal_podium.glb",
+  "worldWidth": 4.545,
+  "worldHeight": 5.05,
+  "parts": {
+    "Pillar_2": {
+      "x": -1.4179,
+      "y": -0.7575,
+      "z": 0.0,
+      "zFront": -0.02
+    },
+    "Pillar_3": {
+      "x": 1.4211,
+      "y": -0.7963,
+      "z": 0.0,
+      "zFront": -0.02
+    },
+    "Pillar_1": {
+      "x": 0.0065,
+      "y": -0.573,
+      "z": 0.0,
+      "zFront": 0.08
+    },
+    "Crown_Top": {
+      "x": 0.0032,
+      "y": 1.9488,
+      "z": 0.0,
+      "zFront": 0.13
+    }
+  },
+  "slots": {
+    "1": {
+      "pillar": "Pillar_1",
+      "accent": "#ffd166",
+      "accent2": "#f59e0b",
+      "zSurface": 0.2035,
+      "avatar": {
+        "lx": -0.0065,
+        "ly": 0.9712,
+        "radius3d": 0.3367
+      },
+      "nameplate": {
+        "lx": -0.0065,
+        "ly": 0.314,
+        "width3d": 1.0683,
+        "height3d": 0.2072
+      },
+      "shaft": {
+        "lx": -0.0065,
+        "ly": -0.4597,
+        "width3d": 0.764,
+        "height3d": 0.8417
+      }
+    },
+    "2": {
+      "pillar": "Pillar_2",
+      "accent": "#7dd3fc",
+      "accent2": "#38bdf8",
+      "zSurface": 0.084,
+      "avatar": {
+        "lx": 0.0712,
+        "ly": 1.2496,
+        "radius3d": 0.3237
+      },
+      "nameplate": {
+        "lx": 0.0583,
+        "ly": 0.2363,
+        "width3d": 0.9582,
+        "height3d": 0.1942
+      },
+      "shaft": {
+        "lx": 0.0615,
+        "ly": -0.3917,
+        "width3d": 0.6992,
+        "height3d": 0.764
+      }
+    },
+    "3": {
+      "pillar": "Pillar_3",
+      "accent": "#f0abfc",
+      "accent2": "#fb923c",
+      "zSurface": 0.084,
+      "avatar": {
+        "lx": -0.0777,
+        "ly": 0.9225,
+        "radius3d": 0.3205
+      },
+      "nameplate": {
+        "lx": -0.0615,
+        "ly": -0.0842,
+        "width3d": 0.9582,
+        "height3d": 0.1942
+      },
+      "shaft": {
+        "lx": -0.0582,
+        "ly": -0.5342,
+        "width3d": 0.6992,
+        "height3d": 0.6215
+      }
+    }
+  }
+}

@@ -414,12 +414,17 @@
         </div>
 
         <div class="box">
-          <h3>⚔️ Batalla PK (Top 3 Automático: 3 ➔ 2 ➔ 1)</h3>
-          <p class="small-note">Al terminar cada batalla PK, aparecen automáticamente el <strong>#3 → #2 → #1 MVP de la batalla</strong> con animaciones cada vez más épicas hasta el Nivel 50 Holográfico.</p>
+          <h3>⚔️ Batalla PK · Podio Real Top 3</h3>
+          <p class="small-note">Al terminar cada batalla PK, sube automáticamente el <strong>Podio Real 3D (Oro #1 + Corona, Plata #2, Bronce #3)</strong> con las fotos, nombres y puntajes de tus 3 mejores donadores.</p>
           <label class="toggle">
             <span>Activar Batalla PK Top 3 automático</span>
             <input id="cfg-auto-battle" type="checkbox" checked />
           </label>
+          <label class="field-label" for="cfg-top3-style">Estilo visual de Top 3</label>
+          <select id="cfg-top3-style" class="input">
+            <option value="podium">🏛️ Podio Real 3D (Los 3 juntos · Oro/Plata/Bronce)</option>
+            <option value="sequence">🃏 Placas Uno por Uno (3 ➔ 2 ➔ 1)</option>
+          </select>
           <label class="field-label">Duración base por puesto <span id="val-live-dur">5.5s</span></label>
           <input id="cfg-live-dur" type="range" min="3.5" max="10" step="0.5" value="5.5" />
 
@@ -427,7 +432,7 @@
           <div id="battle-top3-list" class="live-rank-mini"></div>
           <div class="btn-row">
             <button id="btn-live-battle" class="btn btn-primary btn-sm">🏆 Ver Última Batalla</button>
-            <button id="btn-sim-battle" class="btn btn-pink btn-sm">🎬 Probar 3➔2➔1</button>
+            <button id="btn-sim-battle" class="btn btn-pink btn-sm">🏛️ Probar Podio Top 3</button>
           </div>
         </div>
 

@@ -79,6 +79,7 @@ let config = {
   autoPromoteMvpLevel: 30,
   autoReloadOnUpdate: false,
   autoBattleTop3: true,
+  top3DisplayStyle: 'podium',
   enableDonorsRanking: true,
   enableTapTapRanking: true,
   enableChatRanking: true,
@@ -208,6 +209,22 @@ function updateStageBanners(person, mode) {
     prev.hidden = false;
     prev.textContent = person.footerText || '🎧 @drive:o · RAVE ACTIVO EN TODAS LAS ANIMACIONES 🎧';
     badge.textContent = person.tierLabel || 'RAVE MODE · SINCRONIZADO AL BEAT';
+    badge.hidden = !config.showTierLabel;
+    return;
+  }
+
+  if (mode === 'podium') {
+    banner.textContent = person.bannerText || '👑 PODIO TOP 3 EN VIVO 👑';
+    banner.classList.add('is-levelup');
+    $('mode-chip').textContent = `🏛️ PODIO TOP 3 · ${(person.category || 'LIVE').toUpperCase()}`;
+    $('mode-chip').classList.add('is-interrupt');
+    if (person.footerText) {
+      prev.hidden = false;
+      prev.textContent = person.footerText;
+    } else {
+      prev.hidden = true;
+    }
+    badge.textContent = person.tierLabel || 'PODIO IMPERIAL 3D · EN VIVO';
     badge.hidden = !config.showTierLabel;
     return;
   }
@@ -388,6 +405,7 @@ async function playNextLevelUp() {
   }
 
   stopMvpCarousel();
+  engine.hideRoyalPodium();
   isInterrupting = true;
 
   const event = levelUpQueue.shift();
@@ -416,6 +434,85 @@ function enqueueLevelUp(event) {
   if (!isInterrupting) playNextLevelUp();
 }
 
+async function playRoyalPodiumSequence(seqPayload) {
+  stopMvpCarousel();
+  engine.hideRoyalPodium();
+  isInterrupting = true;
+  if (interruptTimer) {
+    clearTimeout(interruptTimer);
+    interruptTimer = null;
+  }
+
+  const cat = String(seqPayload.category || 'battle').toLowerCase();
+  const titles = {
+    battle: {
+      banner: '⚔️ PODIO TOP 3 · BATALLA PK ⚔️',
+      tier: 'RESULTADO OFICIAL · BATALLA EN VIVO'
+    },
+    donors: {
+      banner: '💎 PODIO TOP 3 · DONADORES LIVE 💎',
+      tier: 'MÁXIMOS REGALADORES DEL DIRECTO'
+    },
+    taptap: {
+      banner: '❤️ PODIO TOP 3 · TAP TAP LIVE ❤️',
+      tier: 'REYES DEL TAP TAP EN VIVO'
+    },
+    chat: {
+      banner: '💬 PODIO TOP 3 · CHAT ACTIVO 💬',
+      tier: 'LOS MÁS ACTIVOS DEL CHAT'
+    }
+  };
+  const meta = titles[cat] || {
+    banner: '👑 PODIO TOP 3 EN VIVO 👑',
+    tier: 'PODIO IMPERIAL 3D · EN VIVO'
+  };
+
+  const firstItem = seqPayload.items.find((it) => Number(it.rank) === 1) || seqPayload.items[0];
+  currentPerson = {
+    ...firstItem,
+    category: cat,
+    bannerText: meta.banner,
+    tierLabel: meta.tier,
+    footerText: '🏛️ Revelando Top 3…'
+  };
+  currentMode = 'podium';
+  $('stage-overlay').style.opacity = '1';
+  renderMvpDots();
+  updateStageBanners(currentPerson, 'podium');
+
+  const ok = await engine.showRoyalPodium(seqPayload.items, config, {
+    onRankReveal: (rank, p) => {
+      if (!engine.podiumMode) return;
+      const lvlSound = rank === 1 ? 50 : rank === 2 ? 38 : 28;
+      sound.playLevelUp(lvlSound);
+      const medal = rank === 1 ? '👑 #1 CAMPEÓN' : rank === 2 ? '🥈 #2 PLATA' : '🥉 #3 BRONCE';
+      const who = p.nickname || p.username || 'MVP';
+      const scoreTxt = p.scoreText || p.footerText || '';
+      const prevEl = $('stage-prev-level');
+      if (prevEl) {
+        prevEl.hidden = false;
+        prevEl.textContent = scoreTxt ? `${medal}: ${who} · ${scoreTxt}` : `${medal}: ${who}`;
+      }
+    }
+  });
+
+  if (!ok) {
+    // Fallback si falló la carga del GLB -> secuencia placa por placa
+    const tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true }));
+    levelUpQueue.unshift(...tagged);
+    updateQueueChip();
+    playNextLevelUp();
+    return;
+  }
+
+  const basePerItem = Number(config.liveShowcaseDurationMs || 5500);
+  const totalPodiumMs = Math.max(12500, Math.round(basePerItem * 2.5));
+  interruptTimer = setTimeout(() => {
+    engine.hideRoyalPodium();
+    playNextLevelUp();
+  }, totalPodiumMs);
+}
+
 function playLiveSequence(seqPayload) {
   if (!seqPayload || !Array.isArray(seqPayload.items) || seqPayload.items.length === 0) return;
   localUnlocked = true;
@@ -426,6 +523,15 @@ function playLiveSequence(seqPayload) {
   for (let i = levelUpQueue.length - 1; i >= 0; i--) {
     if (levelUpQueue[i].isRankingItem) levelUpQueue.splice(i, 1);
   }
+
+  // Por defecto para Top 2 / Top 3 -> Podio Real 3D de 3 pilares + corona flotante!
+  const style = config.top3DisplayStyle || 'podium';
+  if (seqPayload.items.length >= 2 && style === 'podium') {
+    playRoyalPodiumSequence(seqPayload);
+    return;
+  }
+
+  engine.hideRoyalPodium();
   const tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true }));
   // Insertar al frente de la cola para iniciar inmediatamente en orden #3 -> #2 -> #1
   levelUpQueue.unshift(...tagged);
@@ -453,6 +559,7 @@ function returnImmediatelyToClub() {
     clearTimeout(interruptTimer);
     interruptTimer = null;
   }
+  engine.hideRoyalPodium();
   levelUpQueue.length = 0;
   updateQueueChip();
   resumeMvpShowcase();
@@ -462,7 +569,7 @@ let refreshTimer = null;
 function scheduleRefresh3D() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    if (!currentPerson) return;
+    if (!currentPerson || engine.podiumMode || currentMode === 'podium') return;
     updateStageBanners(currentPerson, currentMode);
     engine.updatePlaque({ person: currentPerson, config, isLevelUp: currentMode === 'levelup' });
   }, 45);
@@ -713,6 +820,7 @@ function applyConfig(nextCfg) {
   $('cfg-clean-cam').checked = Boolean(config.cleanCameraMode);
   if ($('cfg-auto-reload')) $('cfg-auto-reload').checked = Boolean(config.autoReloadOnUpdate);
   if ($('cfg-auto-battle')) $('cfg-auto-battle').checked = config.autoBattleTop3 !== false;
+  if ($('cfg-top3-style')) $('cfg-top3-style').value = config.top3DisplayStyle === 'sequence' ? 'sequence' : 'podium';
   if ($('cfg-enable-donors')) $('cfg-enable-donors').checked = config.enableDonorsRanking !== false;
   if ($('cfg-enable-taptap')) $('cfg-enable-taptap').checked = config.enableTapTapRanking !== false;
   if ($('cfg-enable-chat')) $('cfg-enable-chat').checked = config.enableChatRanking !== false;
@@ -1071,8 +1179,9 @@ socket.on('init', (data) => {
     $('remote-links').innerHTML = `<div>${window.location.origin}/control</div>`;
   }
   if (!currentPerson && mvps.length > 0) showMvpAt(0, false);
-  // Precargar los 6 modelos 3D activos y fuentes en segundo plano para 0 parones al cambiar de nivel!
+  // Precargar los 6 modelos 3D activos, fuentes y el Podio Real 3D en segundo plano para 0 parones!
   setTimeout(() => engine.preloadAllAssets(config.activeCollection || 'plaques'), 1200);
+  setTimeout(() => engine.preloadRoyalPodium(), 2400);
 });
 
 socket.on('config:update', applyConfig);
@@ -1927,6 +2036,12 @@ if ($('cfg-live-dur')) {
   });
   $('cfg-live-dur').addEventListener('change', (e) => {
     patchConfig({ liveShowcaseDurationMs: Math.round(Number(e.target.value) * 1000) });
+  });
+}
+if ($('cfg-top3-style')) {
+  $('cfg-top3-style').addEventListener('change', (e) => {
+    const val = e.target.value === 'sequence' ? 'sequence' : 'podium';
+    patchConfig({ top3DisplayStyle: val });
   });
 }
 

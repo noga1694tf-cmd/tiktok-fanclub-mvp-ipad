@@ -752,6 +752,9 @@ app.post('/api/config', (req, res) => {
   if (body.voiceDefaultCount === 1 || body.voiceDefaultCount === 3) {
     appState.config.voiceDefaultCount = body.voiceDefaultCount;
   }
+  if (body.top3DisplayStyle === 'podium' || body.top3DisplayStyle === 'sequence') {
+    appState.config.top3DisplayStyle = body.top3DisplayStyle;
+  }
   if (typeof body.technoVolume === 'number' && body.technoVolume >= 0 && body.technoVolume <= 1) {
     appState.config.technoVolume = Number(body.technoVolume.toFixed(2));
   }

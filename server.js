@@ -746,6 +746,9 @@ app.post('/api/config', (req, res) => {
     const cleanWake = body.voiceWakeWord.trim().toLowerCase().slice(0, 24);
     appState.config.voiceWakeWord = cleanWake || 'lays';
   }
+  if (typeof body.voiceAliases === 'string') {
+    appState.config.voiceAliases = body.voiceAliases.trim().toLowerCase().slice(0, 120);
+  }
   if (body.voiceDefaultCount === 1 || body.voiceDefaultCount === 3) {
     appState.config.voiceDefaultCount = body.voiceDefaultCount;
   }

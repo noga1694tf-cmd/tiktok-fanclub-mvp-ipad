@@ -150,6 +150,48 @@ export class FanClubSound {
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
+  playVoiceWake() {
+    if (!this.enabled) return;
+    this.unlock();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = [587.33, 880.0]; // D5 -> A5 (ding rápido estilo Alexa)
+    notes.forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.07);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.07 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.07 + 0.16);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now + idx * 0.07);
+      osc.stop(now + idx * 0.07 + 0.18);
+    });
+  }
+
+  playVoiceConfirm() {
+    if (!this.enabled) return;
+    this.unlock();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = [659.25, 987.77, 1318.5]; // E5 -> B5 -> E6
+    notes.forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.05);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.11, now + idx * 0.05 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.05 + 0.14);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now + idx * 0.05);
+      osc.stop(now + idx * 0.05 + 0.16);
+    });
+  }
+
   playLevelUp(level = 1) {
     if (!this.enabled) return;
     this.unlock();

@@ -87,6 +87,7 @@ let config = {
   technoVolume: 0.75,
   liveShowcaseDurationMs: 5500,
   voiceWakeWord: 'lays',
+  voiceAliases: '',
   voiceDefaultCount: 3,
   voiceFeedbackHud: true,
   plaqueScale: 1.0
@@ -734,6 +735,9 @@ function applyConfig(nextCfg) {
       $('btn-hud-voice').textContent = `🎙️ ${ww.charAt(0).toUpperCase() + ww.slice(1)}`;
     }
   }
+  if ($('cfg-voice-aliases') && document.activeElement !== $('cfg-voice-aliases')) {
+    $('cfg-voice-aliases').value = config.voiceAliases || '';
+  }
   if ($('cfg-voice-count')) $('cfg-voice-count').value = String(config.voiceDefaultCount === 1 ? 1 : 3);
   if ($('cfg-live-dur')) {
     const ldSec = Number(config.liveShowcaseDurationMs || 5500) / 1000;
@@ -743,6 +747,7 @@ function applyConfig(nextCfg) {
   if (laysVoice) {
     laysVoice.setConfig({
       wakeWord: config.voiceWakeWord || 'lays',
+      extraAliases: config.voiceAliases || '',
       defaultCount: config.voiceDefaultCount === 1 ? 1 : 3
     });
   }
@@ -1774,13 +1779,17 @@ async function triggerLiveRanking(category, { count = 3, simulate = false, sourc
 
 laysVoice = new LaysVoiceAssistant({
   wakeWord: config.voiceWakeWord || 'lays',
+  extraAliases: config.voiceAliases || '',
   defaultCount: config.voiceDefaultCount || 3,
+  onArmed: (armed) => {
+    if (armed) sound.playVoiceWake();
+  },
   onStatus: ({ state, detail, active, wakeWord }) => {
     const pill = $('voice-status-pill');
     const btn = $('btn-voice-toggle');
     const hudBtn = $('btn-hud-voice');
     const capWake = (wakeWord || 'lays').charAt(0).toUpperCase() + (wakeWord || 'lays').slice(1);
-    if (pill) pill.textContent = `${active ? '🟢' : '🎙️'} ${detail}`;
+    if (pill) pill.textContent = `${state === 'armed' ? '✨' : state === 'triggered' ? '⚡' : active ? '🟢' : '🎙️'} ${detail}`;
     if (btn) {
       btn.textContent = active ? `🔴 Desactivar "${capWake}"` : `🎙️ Activar micrófono ("${capWake}")`;
       btn.className = active ? 'btn btn-pink' : 'btn btn-primary';
@@ -1793,13 +1802,18 @@ laysVoice = new LaysVoiceAssistant({
     if (state === 'armed') showVoiceToast('Te escucho… di tu comando', false);
     if (state === 'error' || state === 'unsupported') showVoiceToast(detail, true);
   },
-  onTranscript: (text) => {
+  onTranscript: (text, _isFinal, engaged) => {
     const el = $('voice-last-heard');
-    if (el) el.textContent = `Último escuchado: "${text}"`;
+    if (!el) return;
+    el.textContent = engaged
+      ? `✨ Comando detectado: "${text}"`
+      : `En espera (ignorado): "${text}"`;
+    el.style.color = engaged ? '#6ee7b7' : '#94a3b8';
   },
   onCommand: (cmd) => {
     localUnlocked = true;
     sound.unlock();
+    sound.playVoiceConfirm();
     if (cmd.action === 'techno-on' || cmd.action === 'techno-off') {
       setTechnoModeRemote(cmd.action === 'techno-on', 'voice');
       return;
@@ -1854,6 +1868,13 @@ if ($('cfg-voice-wake')) {
     e.target.value = w;
     laysVoice.setConfig({ wakeWord: w });
     patchConfig({ voiceWakeWord: w });
+  });
+}
+if ($('cfg-voice-aliases')) {
+  $('cfg-voice-aliases').addEventListener('change', (e) => {
+    const a = e.target.value.trim().toLowerCase();
+    laysVoice.setConfig({ extraAliases: a });
+    patchConfig({ voiceAliases: a });
   });
 }
 if ($('cfg-voice-count')) {

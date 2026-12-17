@@ -137,6 +137,7 @@ export class BlenderPlaqueEngine {
     this.initAmbientParticles();
     this.initBurstParticles();
     this.initStarFlares();
+    this.initRaveRig();
 
     this.plaquePivot = new THREE.Group();
     this.scene.add(this.plaquePivot);
@@ -772,6 +773,181 @@ export class BlenderPlaqueEngine {
     this.flareTR = createOpticalFlare(1.9);
     this.flareBR = createOpticalFlare(3.1);
     this.scene.add(this.flareTL, this.flareTR, this.flareBR);
+  }
+
+  // =========================================================================
+  // MODO TECNO / RAVE 3D: LÁSERES DMX VOLUMÉTRICOS, LUCES STROBE Y REACTIVO AL BEAT!
+  // =========================================================================
+  initRaveRig() {
+    this.technoMode = false;
+    this.raveEnergy = { bass: 0, mid: 0, high: 0, beat: 0 };
+    this.raveBurstCooldown = 0;
+
+    this.raveGroup = new THREE.Group();
+    this.raveGroup.visible = false;
+    this.scene.add(this.raveGroup);
+
+    // 3 luces dinámicas de club que bañan la placa/cápsula 3D en neón sincronizado al beat
+    this.raveLightL = new THREE.PointLight('#00f5ff', 0, 18, 1.4);
+    this.raveLightL.position.set(-4.6, 2.8, 3.8);
+    this.raveLightR = new THREE.PointLight('#ff0099', 0, 18, 1.4);
+    this.raveLightR.position.set(4.6, -2.2, 3.8);
+    this.raveStrobeLight = new THREE.PointLight('#ffffff', 0, 22, 1.2);
+    this.raveStrobeLight.position.set(0, 3.2, 5.2);
+    this.raveGroup.add(this.raveLightL, this.raveLightR, this.raveStrobeLight);
+
+    // 6 haces láser volumétricos DMX que barren desde las esquinas superiores e inferiores
+    this.raveLaserBeams = [];
+    const laserMatVert = `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `;
+    const laserMatFrag = `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float dx = abs(vUv.x - 0.5) * 2.0;
+        float core = exp(-dx * dx * 18.0);
+        float glow = exp(-dx * dx * 3.4);
+        float lenFade = smoothstep(0.0, 0.08, vUv.y) * pow(max(0.0, 1.0 - vUv.y), 1.35);
+        float shimmer = 0.85 + 0.15 * sin(vUv.y * 28.0 - uTime * 16.0);
+        vec3 col = mix(uColor, vec3(1.0), core * 0.72);
+        float alpha = (glow * 0.58 + core * 0.65) * lenFade * shimmer * uOpacity;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `;
+
+    const beamConfigs = [
+      { x: -5.2, y: 4.1, z: -2.2, baseAngle: -0.55, speed: 2.3, amp: 0.58, color: '#00f5ff', phase: 0.0 },
+      { x: 5.2,  y: 4.1, z: -2.2, baseAngle:  0.55, speed: 2.3, amp: 0.58, color: '#ff0099', phase: Math.PI },
+      { x: -3.2, y: 4.4, z: -2.6, baseAngle: -0.25, speed: 3.1, amp: 0.72, color: '#39ff14', phase: 1.2 },
+      { x: 3.2,  y: 4.4, z: -2.6, baseAngle:  0.25, speed: 3.1, amp: 0.72, color: '#a855f7', phase: 4.3 },
+      { x: -5.4, y: -3.8, z: -2.4, baseAngle: -2.55, speed: 1.9, amp: 0.45, color: '#ff0099', phase: 2.1 },
+      { x: 5.4,  y: -3.8, z: -2.4, baseAngle:  2.55, speed: 1.9, amp: 0.45, color: '#00f5ff', phase: 5.2 }
+    ];
+
+    const beamGeo = new THREE.PlaneGeometry(1.45, 14.0);
+    beamGeo.translate(0, -7.0, 0);
+
+    for (const cfg of beamConfigs) {
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(cfg.color) },
+          uOpacity: { value: 0.65 },
+          uTime: { value: 0 }
+        },
+        vertexShader: laserMatVert,
+        fragmentShader: laserMatFrag,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide
+      });
+      const mesh = new THREE.Mesh(beamGeo, mat);
+      mesh.position.set(cfg.x, cfg.y, cfg.z);
+      mesh.userData = cfg;
+      this.raveGroup.add(mesh);
+      this.raveLaserBeams.push(mesh);
+    }
+
+    // Anillo ecualizador + shockwave rave detrás de la placa
+    this.raveRingUniforms = {
+      uTime: { value: 0 },
+      uBass: { value: 0 },
+      uBeat: { value: 0 },
+      uColorA: { value: new THREE.Color('#00f5ff') },
+      uColorB: { value: new THREE.Color('#ff0099') }
+    };
+    const ringMat = new THREE.ShaderMaterial({
+      uniforms: this.raveRingUniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uBass;
+        uniform float uBeat;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          float ang = atan(p.y, p.x);
+          float ring1 = exp(-pow((r - (0.42 + uBass * 0.14)) * 16.0, 2.0));
+          float ring2 = exp(-pow((r - (0.58 + uBeat * 0.24)) * 12.0, 2.0));
+          float eq = 0.5 + 0.5 * sin(ang * 24.0 + uTime * 8.0);
+          float eqRing = exp(-pow((r - (0.46 + eq * uBass * 0.16)) * 18.0, 2.0)) * (0.4 + 0.6 * uBass);
+          float flash = exp(-r * r * 2.4) * uBeat * 0.34;
+          vec3 col = mix(uColorA, uColorB, 0.5 + 0.5 * sin(ang * 3.0 - uTime * 4.5));
+          float alpha = clamp((ring1 * 0.55 + ring2 * 0.45 * uBeat + eqRing * 0.42 + flash), 0.0, 0.92);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    this.raveRingMesh = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 11.5), ringMat);
+    this.raveRingMesh.position.set(0, 0, -1.75);
+    this.raveGroup.add(this.raveRingMesh);
+  }
+
+  setTechnoMode(active) {
+    this.technoMode = Boolean(active);
+    if (this.raveGroup) {
+      this.raveGroup.visible = this.technoMode;
+    }
+    if (!this.technoMode) {
+      this.scene.background.set('#04060d');
+      if (this.raveLightL) this.raveLightL.intensity = 0;
+      if (this.raveLightR) this.raveLightR.intensity = 0;
+      if (this.raveStrobeLight) this.raveStrobeLight.intensity = 0;
+    } else {
+      this.triggerRaveDropBurst();
+    }
+  }
+
+  setRaveEnergy(energy) {
+    if (energy) this.raveEnergy = energy;
+  }
+
+  triggerRaveDropBurst() {
+    this.bloomImpulse = 0.18;
+    this.cameraShake = Math.max(this.cameraShake, 0.12);
+    this.auraUniforms.uBurst.value = 0.85;
+    const raveColors = [
+      new THREE.Color('#00f5ff'),
+      new THREE.Color('#ff0099'),
+      new THREE.Color('#39ff14'),
+      new THREE.Color('#c084fc')
+    ];
+    for (let i = 0; i < this.burstCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 2.0 + Math.random() * 4.2;
+      this.burstPositions[i * 3] = (Math.random() - 0.5) * 1.4;
+      this.burstPositions[i * 3 + 1] = (Math.random() - 0.5) * 1.8;
+      this.burstPositions[i * 3 + 2] = 0.35;
+      this.burstVelocities[i * 3] = Math.cos(ang) * spd;
+      this.burstVelocities[i * 3 + 1] = Math.sin(ang) * spd + 0.7;
+      this.burstVelocities[i * 3 + 2] = (Math.random() - 0.3) * 2.4;
+      const col = raveColors[i % raveColors.length];
+      this.burstColors[i * 3] = col.r;
+      this.burstColors[i * 3 + 1] = col.g;
+      this.burstColors[i * 3 + 2] = col.b;
+    }
+    this.burstPoints.geometry.attributes.position.needsUpdate = true;
+    this.burstPoints.geometry.attributes.color.needsUpdate = true;
+    this.burstLife = 1.0;
   }
 
   triggerLevelUpVfx(level, style = 'holo-flip', accentOverride = '', favoritePool = []) {
@@ -3223,6 +3399,71 @@ export class BlenderPlaqueEngine {
       }
     }
 
+    // MODO TECNO / RAVE: sincronización 60 FPS de láseres DMX, luces neón, pulso de graves y estrobo!
+    let raveScaleBoost = 1.0;
+    let raveRotZ = 0;
+    let raveRotX = 0;
+    if (this.technoMode && this.raveGroup) {
+      const bass = Math.max(0, Math.min(1, Number(this.raveEnergy?.bass || 0)));
+      const mid = Math.max(0, Math.min(1, Number(this.raveEnergy?.mid || 0)));
+      const beat = Math.max(0, Math.min(1, Number(this.raveEnergy?.beat || 0)));
+      const tRave = this.t;
+
+      const hueA = (tRave * 0.22) % 1.0;
+      const hueB = (hueA + 0.42) % 1.0;
+      const colA = new THREE.Color().setHSL(hueA, 1.0, 0.54);
+      const colB = new THREE.Color().setHSL(hueB, 1.0, 0.54);
+
+      this.raveLightL.color.copy(colA);
+      this.raveLightL.intensity = 2.6 + bass * 6.5 + beat * 4.0;
+      this.raveLightL.position.x = -4.2 + Math.sin(tRave * 3.8) * 1.8;
+      this.raveLightL.position.y = 2.4 + Math.cos(tRave * 2.9) * 1.6;
+
+      this.raveLightR.color.copy(colB);
+      this.raveLightR.intensity = 2.6 + mid * 6.0 + beat * 3.8;
+      this.raveLightR.position.x = 4.2 + Math.cos(tRave * 3.5) * 1.8;
+      this.raveLightR.position.y = -2.0 + Math.sin(tRave * 3.2) * 1.6;
+
+      const strobeGate = Math.sin(tRave * 32.0) > 0.45 ? 1.0 : 0.0;
+      this.raveStrobeLight.intensity = beat > 0.65 ? (3.2 * beat * (0.4 + 0.6 * strobeGate)) : 0.25;
+      this.raveStrobeLight.color.copy(beat > 0.8 ? new THREE.Color('#e0f2fe') : colA);
+
+      for (let i = 0; i < this.raveLaserBeams.length; i++) {
+        const b = this.raveLaserBeams[i];
+        const cfg = b.userData;
+        const sweep = Math.sin(tRave * cfg.speed + cfg.phase) * cfg.amp + Math.sin(tRave * 6.4 + i) * beat * 0.18;
+        b.rotation.z = cfg.baseAngle + sweep;
+        b.scale.x = 0.72 + bass * 0.95;
+        b.material.uniforms.uTime.value = tRave;
+        b.material.uniforms.uOpacity.value = 0.34 + bass * 0.48 + beat * 0.28;
+        b.material.uniforms.uColor.value.copy(i % 2 === 0 ? colA : colB);
+      }
+
+      this.raveRingUniforms.uTime.value = tRave;
+      this.raveRingUniforms.uBass.value = bass;
+      this.raveRingUniforms.uBeat.value = beat;
+      this.raveRingUniforms.uColorA.value.copy(colA);
+      this.raveRingUniforms.uColorB.value.copy(colB);
+
+      this.scene.background.setRGB(
+        0.02 + colB.r * (0.04 + beat * 0.06),
+        0.015 + colA.g * (0.03 + bass * 0.04),
+        0.055 + colA.b * (0.06 + beat * 0.08)
+      );
+
+      raveScaleBoost = 1.0 + bass * 0.075 + beat * 0.035;
+      raveRotZ = Math.sin(tRave * 5.2) * (0.032 + bass * 0.035);
+      raveRotX = -beat * 0.055;
+      camFovOffset -= beat * 1.45;
+      this.bloomImpulse = Math.max(this.bloomImpulse, 0.04 + beat * 0.09);
+
+      this.raveBurstCooldown = Math.max(0, this.raveBurstCooldown - realDt);
+      if (beat > 0.88 && this.raveBurstCooldown <= 0) {
+        this.raveBurstCooldown = 1.9;
+        this.triggerRaveDropBurst();
+      }
+    }
+
     // Sacudida sutil de cámara y FOV dinámico durante impactos
     let shakeX = 0;
     let shakeY = 0;
@@ -3254,12 +3495,12 @@ export class BlenderPlaqueEngine {
 
     const baseS = Number(this.currentRenderState?.config?.plaqueScale ?? 1.0);
     this.plaquePivot.rotation.set(
-      this.currentRx + extraRotX,
+      this.currentRx + extraRotX + raveRotX,
       this.currentRy + extraRotY + this.backFlipAngle,
-      extraRotZ
+      extraRotZ + raveRotZ
     );
     this.plaquePivot.position.set(extraPosX, -0.06 + floatY + extraPosY, extraPosZ);
-    this.plaquePivot.scale.setScalar(baseS * extraScale);
+    this.plaquePivot.scale.setScalar(baseS * extraScale * raveScaleBoost);
     this.updateCapsuleArticulation(dt, realDt);
     this.plaquePivot.updateMatrixWorld(true);
     this.updateRotoscopeClipPlanes();

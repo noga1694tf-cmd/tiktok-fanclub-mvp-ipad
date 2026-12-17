@@ -1,9 +1,11 @@
 import { FanClubSound } from './animations.js';
 import { BlenderPlaqueEngine } from './plaque3d.js';
 import { LaysVoiceAssistant } from './voiceAssistant.js';
+import { TechnoRavePlayer } from './raveAudio.js';
 
 const socket = io();
 const sound = new FanClubSound();
+const ravePlayer = new TechnoRavePlayer('/audio/tecno-rave.mp3');
 const engine = new BlenderPlaqueEngine(document.getElementById('three-canvas'));
 const $ = (id) => document.getElementById(id);
 
@@ -77,7 +79,12 @@ let config = {
   autoPromoteMvpLevel: 30,
   autoReloadOnUpdate: false,
   autoBattleTop3: true,
+  enableDonorsRanking: true,
+  enableTapTapRanking: true,
+  enableChatRanking: true,
   enableSubscriberAlerts: true,
+  technoMode: false,
+  technoVolume: 0.75,
   liveShowcaseDurationMs: 5500,
   voiceWakeWord: 'lays',
   voiceDefaultCount: 3,
@@ -88,6 +95,8 @@ let config = {
 let lastLiveStats = null;
 let voiceToastTimer = null;
 let laysVoice = null;
+let raveRafId = null;
+let raveStartTs = 0;
 
 let manualBackView = false;
 
@@ -189,6 +198,18 @@ function updateStageBanners(person, mode) {
   const banner = $('stage-mode-banner');
   const badge = $('stage-tier-badge');
   const prev = $('stage-prev-level');
+
+  if (mode === 'techno') {
+    banner.textContent = person.bannerText || '⚡ MODO TECNO ACTIVADO · @drive:o ⚡';
+    banner.classList.add('is-levelup');
+    $('mode-chip').textContent = '🎧 MODO TECNO';
+    $('mode-chip').classList.add('is-interrupt');
+    prev.hidden = false;
+    prev.textContent = person.footerText || '🎧 @drive:o · RAVE ACTIVO EN TODAS LAS ANIMACIONES 🎧';
+    badge.textContent = person.tierLabel || 'RAVE MODE · SINCRONIZADO AL BEAT';
+    badge.hidden = !config.showTierLabel;
+    return;
+  }
 
   if (mode === 'ranking') {
     banner.textContent = person.bannerText || `👑 TOP ${person.badgeText || '#1'} EN VIVO 👑`;
@@ -325,6 +346,9 @@ function updateQueueChip() {
 
 function pickEscalatingAnimation(event) {
   const isCap = config.activeCollection === 'capsules';
+  if (event.isTechnoHero) {
+    return isCap ? 'capsule-prism-orbit' : 'double-coin-spin';
+  }
   if (event.isSubscriberAlert) {
     return isCap ? 'capsule-tarot-reveal' : 'eclipse-reveal';
   }
@@ -343,6 +367,9 @@ function pickEscalatingAnimation(event) {
 }
 
 function getEventDisplayDuration(event) {
+  if (event.isTechnoHero) {
+    return 8500;
+  }
   if (event.isRankingItem) {
     const base = Number(config.liveShowcaseDurationMs || 5500);
     const r = Number(event.rank) || 1;
@@ -367,7 +394,7 @@ async function playNextLevelUp() {
   renderMvpDots();
 
   currentPerson = event;
-  currentMode = event.isRankingItem ? 'ranking' : event.isSubscriberAlert ? 'subscriber' : 'levelup';
+  currentMode = event.isTechnoHero ? 'techno' : event.isRankingItem ? 'ranking' : event.isSubscriberAlert ? 'subscriber' : 'levelup';
   engine.plaquePivot.visible = true;
   $('stage-overlay').style.opacity = '1';
 
@@ -685,7 +712,20 @@ function applyConfig(nextCfg) {
   $('cfg-clean-cam').checked = Boolean(config.cleanCameraMode);
   if ($('cfg-auto-reload')) $('cfg-auto-reload').checked = Boolean(config.autoReloadOnUpdate);
   if ($('cfg-auto-battle')) $('cfg-auto-battle').checked = config.autoBattleTop3 !== false;
+  if ($('cfg-enable-donors')) $('cfg-enable-donors').checked = config.enableDonorsRanking !== false;
+  if ($('cfg-enable-taptap')) $('cfg-enable-taptap').checked = config.enableTapTapRanking !== false;
+  if ($('cfg-enable-chat')) $('cfg-enable-chat').checked = config.enableChatRanking !== false;
+  if ($('card-live-donors')) $('card-live-donors').classList.toggle('is-disabled', config.enableDonorsRanking === false);
+  if ($('card-live-taptap')) $('card-live-taptap').classList.toggle('is-disabled', config.enableTapTapRanking === false);
+  if ($('card-live-chat')) $('card-live-chat').classList.toggle('is-disabled', config.enableChatRanking === false);
   if ($('cfg-sub-alerts')) $('cfg-sub-alerts').checked = config.enableSubscriberAlerts !== false;
+  if ($('cfg-techno-vol')) {
+    const tv = Math.round(Number(config.technoVolume ?? 0.75) * 100);
+    $('cfg-techno-vol').value = tv;
+    if ($('val-techno-vol')) $('val-techno-vol').textContent = `${tv}%`;
+    ravePlayer.setVolume(tv / 100);
+  }
+  syncTechnoVisualState(Boolean(config.technoMode), false);
   if ($('cfg-voice-hud')) $('cfg-voice-hud').checked = config.voiceFeedbackHud !== false;
   if ($('cfg-voice-wake')) {
     const ww = config.voiceWakeWord || 'lays';
@@ -984,6 +1024,23 @@ socket.on('mvps:update', (nextMvps) => {
 socket.on('fanclub:levelup', enqueueLevelUp);
 socket.on('fanclub:subscriber', enqueueSubscriberAlert);
 socket.on('showcase:sequence', playLiveSequence);
+socket.on('showcase:techno', (payload) => {
+  const on = Boolean(payload?.active);
+  config.technoMode = on;
+  syncTechnoVisualState(on, on);
+  if (on && payload?.triggerHeroCard && payload?.person) {
+    localUnlocked = true;
+    $('power-overlay').classList.add('hidden');
+    sound.unlock();
+    levelUpQueue.unshift({ ...payload.person, isTechnoHero: true });
+    updateQueueChip();
+    if (interruptTimer) {
+      clearTimeout(interruptTimer);
+      interruptTimer = null;
+    }
+    playNextLevelUp();
+  }
+});
 socket.on('showcase:return-club', returnImmediatelyToClub);
 socket.on('showcase:next', () => {
   if (!isInterrupting && mvps.length > 0) {
@@ -1327,6 +1384,9 @@ $('cfg-scale').addEventListener('change', (e) => patchConfig({ plaqueScale: pars
   ['cfg-clean-cam', 'cleanCameraMode'],
   ['cfg-auto-reload', 'autoReloadOnUpdate'],
   ['cfg-auto-battle', 'autoBattleTop3'],
+  ['cfg-enable-donors', 'enableDonorsRanking'],
+  ['cfg-enable-taptap', 'enableTapTapRanking'],
+  ['cfg-enable-chat', 'enableChatRanking'],
   ['cfg-sub-alerts', 'enableSubscriberAlerts'],
   ['cfg-voice-hud', 'voiceFeedbackHud']
 ].forEach(([id, key]) => {
@@ -1676,6 +1736,10 @@ laysVoice = new LaysVoiceAssistant({
   onCommand: (cmd) => {
     localUnlocked = true;
     sound.unlock();
+    if (cmd.action === 'techno-on' || cmd.action === 'techno-off') {
+      setTechnoModeRemote(cmd.action === 'techno-on', 'voice');
+      return;
+    }
     if (cmd.action === 'power-on') {
       setPower(true);
       showVoiceToast('Pantalla encendida');
@@ -1777,3 +1841,97 @@ if ($('btn-sim-superfan')) {
 if ($('btn-sim-sub')) {
   $('btn-sim-sub').addEventListener('click', () => triggerLiveRanking('subscriber', { simulate: true }));
 }
+
+// =========================================================================
+// MODO TECNO / RAVE (@drive:o + MP3 + LÁSERES 3D REACTIVOS AL BEAT)
+// =========================================================================
+function startRaveEnergyLoop() {
+  if (raveRafId) return;
+  raveStartTs = performance.now();
+  const tick = (now) => {
+    if (!config.technoMode) {
+      raveRafId = null;
+      return;
+    }
+    const elapsed = (now - raveStartTs) / 1000;
+    engine.setRaveEnergy(ravePlayer.sample(elapsed));
+    raveRafId = requestAnimationFrame(tick);
+  };
+  raveRafId = requestAnimationFrame(tick);
+}
+
+function stopRaveEnergyLoop() {
+  if (raveRafId) {
+    cancelAnimationFrame(raveRafId);
+    raveRafId = null;
+  }
+}
+
+function syncTechnoVisualState(active, restartAudio = false) {
+  const on = Boolean(active);
+  engine.setTechnoMode(on);
+
+  if ($('cfg-techno-mode')) $('cfg-techno-mode').checked = on;
+  if ($('btn-techno-toggle')) {
+    $('btn-techno-toggle').textContent = on ? '🛑 APAGAR MODO TECNO' : '⚡ ACTIVAR MODO TECNO (@drive:o)';
+    $('btn-techno-toggle').className = on ? 'btn btn-power' : 'btn btn-pink';
+  }
+  if ($('btn-hud-techno')) {
+    $('btn-hud-techno').textContent = on ? '🎧 TECNO ON' : '🎧 Tecno';
+    $('btn-hud-techno').classList.toggle('techno-on', on);
+  }
+
+  if (on) {
+    ravePlayer.setVolume(Number(config.technoVolume ?? 0.75));
+    ravePlayer.play(restartAudio);
+    startRaveEnergyLoop();
+  } else {
+    stopRaveEnergyLoop();
+    ravePlayer.stop();
+  }
+}
+
+async function setTechnoModeRemote(active, source = 'studio') {
+  localUnlocked = true;
+  sound.unlock();
+  // Arrancar/detener el audio directamente dentro del gesto del usuario para desbloquear Safari/iPad al instante!
+  if (active) {
+    ravePlayer.setVolume(Number(config.technoVolume ?? 0.75));
+    ravePlayer.play(true);
+  } else {
+    ravePlayer.stop();
+  }
+  await fetch('/api/live/techno', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ active: Boolean(active), source, triggerHeroCard: Boolean(active) })
+  });
+}
+
+if ($('btn-techno-toggle')) {
+  $('btn-techno-toggle').addEventListener('click', () => setTechnoModeRemote(!config.technoMode, 'studio'));
+}
+if ($('btn-hud-techno')) {
+  $('btn-hud-techno').addEventListener('click', () => setTechnoModeRemote(!config.technoMode, 'hud'));
+}
+if ($('cfg-techno-mode')) {
+  $('cfg-techno-mode').addEventListener('change', (e) => setTechnoModeRemote(e.target.checked, 'studio'));
+}
+if ($('cfg-techno-vol')) {
+  $('cfg-techno-vol').addEventListener('input', (e) => {
+    const pct = parseInt(e.target.value, 10) || 0;
+    if ($('val-techno-vol')) $('val-techno-vol').textContent = `${pct}%`;
+    ravePlayer.setVolume(pct / 100);
+  });
+  $('cfg-techno-vol').addEventListener('change', (e) => {
+    const pct = parseInt(e.target.value, 10) || 0;
+    patchConfig({ technoVolume: pct / 100 });
+  });
+}
+
+// Si el modo tecno se activó desde remoto antes de tocar el iPad, el primer toque desbloquea el audio MP3!
+window.addEventListener('pointerdown', () => {
+  if (config.technoMode && (!ravePlayer.audio || ravePlayer.audio.paused)) {
+    ravePlayer.play(false);
+  }
+}, { passive: true });

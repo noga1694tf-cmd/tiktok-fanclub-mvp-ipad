@@ -603,6 +603,29 @@ body.fullscreen-pure #voice-toast {
   background: linear-gradient(155deg, rgba(168, 85, 247, 0.12), rgba(56, 189, 248, 0.10));
   border-color: rgba(168, 85, 247, 0.42);
 }
+.box-techno {
+  background: linear-gradient(155deg, rgba(255, 0, 153, 0.15), rgba(0, 245, 255, 0.11));
+  border-color: rgba(255, 0, 153, 0.48);
+}
+.hud-btn.techno-on {
+  background: linear-gradient(135deg, #ff0099, #00f5ff);
+  border-color: #ffffff;
+  color: #050814;
+  font-weight: 900;
+  box-shadow: 0 0 18px rgba(255, 0, 153, 0.65), 0 0 18px rgba(0, 245, 255, 0.55);
+  animation: technoPulseBtn 0.45s ease-in-out infinite alternate;
+}
+@keyframes technoPulseBtn {
+  from { transform: scale(1.0); filter: brightness(1.0); }
+  to { transform: scale(1.04); filter: brightness(1.18); }
+}
+.live-rank-card.is-disabled {
+  opacity: 0.46;
+}
+.live-rank-card.is-disabled .live-trig {
+  pointer-events: none;
+  opacity: 0.5;
+}
 .hud-btn.voice-listening {
   background: linear-gradient(135deg, rgba(14, 165, 233, 0.35), rgba(168, 85, 247, 0.35));
   border-color: rgba(56, 189, 248, 0.78);

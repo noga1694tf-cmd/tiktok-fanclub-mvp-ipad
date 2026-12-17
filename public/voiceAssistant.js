@@ -229,6 +229,17 @@ export class LaysVoiceAssistant {
       count = 3;
     }
 
+    // 0. MODO TECNO / RAVE (@drive:o + música + láseres club)
+    if (/\b(tecno|techno|tekno|rave|reiv|reive|fiesta\s*tecno|drive)\b/.test(t)) {
+      if (/\b(quitar|quita|desactivar|desactiva|apagar|apaga|salir|parar|para|detener|deten|sin|off|normal)\b/.test(t)) {
+        return { action: 'techno-off', count: 1, simulate: false, label: 'Desactivar Modo Tecno' };
+      }
+      return { action: 'techno-on', count: 1, simulate: false, label: '⚡ MODO TECNO (@drive:o)' };
+    }
+    if (/\b(apagar\s*musica|quitar\s*musica|parar\s*musica|silenciar\s*musica)\b/.test(t)) {
+      return { action: 'techno-off', count: 1, simulate: false, label: 'Desactivar Modo Tecno' };
+    }
+
     // 1. Batalla PK
     if (/\b(batalla|batallas|pk|pelea|duelo|versus|vs)\b/.test(t)) {
       return { action: 'battle', count, simulate, label: count === 1 ? 'MVP #1 Batalla' : 'Top 3 Batalla (3 → 2 → 1)' };

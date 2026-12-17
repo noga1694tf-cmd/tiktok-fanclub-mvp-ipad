@@ -163,10 +163,11 @@
       </div>
 
       <div class="card" style="grid-column: 1 / -1; border-color: rgba(168,85,247,0.45); background: linear-gradient(155deg, rgba(17,21,39,0.96), rgba(32,18,52,0.92));">
-        <h2>5. 🎙️ Voz "Lays" y Rankings EN VIVO (Se muestran en el iPad)</h2>
-        <p style="font-size:12.5px; color:#cbd5e1;">Activa <strong>Lays</strong> en tu PC o celular (micrófono más cercano a ti) para mandar comandos por voz al iPad: <em>"Lays, top donador"</em>, <em>"Lays, top tap tap"</em>, <em>"Lays, top chat"</em>, <em>"Lays, batalla"</em> o <em>"Lays, volver"</em>.</p>
+        <h2>5. 🎧 Modo Tecno, Rankings Manuales y Voz "Lays" (Opcional)</h2>
+        <p style="font-size:12.5px; color:#cbd5e1;">Activa o desactiva manualmente en el iPad, o enciende <strong>"Lays"</strong> para usar voz: <em>"Lays, modo tecno"</em>, <em>"Lays, quitar tecno"</em>, <em>"Lays, top donador"</em>, <em>"Lays, top tap tap"</em>, <em>"Lays, top chat"</em> o <em>"Lays, batalla"</em>.</p>
         <div class="row">
-          <button id="btn-ctrl-voice" class="btn-primary" style="flex:1;">🎙️ Activar "Lays" en este dispositivo</button>
+          <button id="btn-ctrl-techno" class="btn-pink" style="flex:1;">⚡ ACTIVAR MODO TECNO (@drive:o)</button>
+          <button id="btn-ctrl-voice" class="btn-primary" style="flex:1;">🎙️ Activar "Lays" (Voz Opcional)</button>
           <span id="ctrl-voice-status" class="pill" style="font-size:12px;">🎙️ Voz apagada</span>
         </div>
         <div id="ctrl-voice-heard" class="msg" style="color:#7dd3fc;"></div>
@@ -200,6 +201,7 @@
     const socket = io();
     const $ = (id) => document.getElementById(id);
     let isPoweredOn = false;
+    let isTechnoOn = false;
 
     const patch = (body) => fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -224,6 +226,11 @@
       $('clean').checked = Boolean(cfg.cleanCameraMode);
       $('show-mvp').checked = Boolean(cfg.showMvpDefault);
       $('sound').checked = Boolean(cfg.soundEnabled);
+      isTechnoOn = Boolean(cfg.technoMode);
+      if ($('btn-ctrl-techno')) {
+        $('btn-ctrl-techno').textContent = isTechnoOn ? '🛑 APAGAR MODO TECNO' : '⚡ ACTIVAR MODO TECNO (@drive:o)';
+        $('btn-ctrl-techno').className = isTechnoOn ? 'btn-power' : 'btn-pink';
+      }
       ctrlVoice.setConfig({
         wakeWord: cfg.voiceWakeWord || 'lays',
         defaultCount: cfg.voiceDefaultCount === 1 ? 1 : 3
@@ -322,6 +329,16 @@
           $('ctrl-live-msg').textContent = `🎙️ Comando enviado al iPad: ${cmd.label}`;
         }
       }
+    });
+
+    $('btn-ctrl-techno').addEventListener('click', async () => {
+      const next = !isTechnoOn;
+      await fetch('/api/live/techno', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: next, source: 'control', triggerHeroCard: next })
+      });
+      $('ctrl-live-msg').textContent = next ? '⚡ ¡Modo Tecno (@drive:o) activado en el iPad!' : 'Modo Tecno desactivado.';
     });
 
     $('btn-ctrl-voice').addEventListener('click', () => {

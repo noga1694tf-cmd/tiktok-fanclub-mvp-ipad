@@ -53,7 +53,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
-    } else if (ext === '.glb' || ext === '.png' || ext === '.jpg' || ext === '.webp' || ext === '.svg') {
+    } else if (ext === '.glb' || ext === '.png' || ext === '.jpg' || ext === '.webp' || ext === '.svg' || ext === '.mp3') {
       res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
     }
   }
@@ -749,6 +749,9 @@ app.post('/api/config', (req, res) => {
   if (body.voiceDefaultCount === 1 || body.voiceDefaultCount === 3) {
     appState.config.voiceDefaultCount = body.voiceDefaultCount;
   }
+  if (typeof body.technoVolume === 'number' && body.technoVolume >= 0 && body.technoVolume <= 1) {
+    appState.config.technoVolume = Number(body.technoVolume.toFixed(2));
+  }
 
   const boolKeys = [
     'autoConnect',
@@ -769,7 +772,11 @@ app.post('/api/config', (req, res) => {
     'capsuleScanner',
     'capsuleAutoFlip',
     'autoBattleTop3',
+    'enableDonorsRanking',
+    'enableTapTapRanking',
+    'enableChatRanking',
     'enableSubscriberAlerts',
+    'technoMode',
     'voiceFeedbackHud'
   ];
   for (const key of boolKeys) {
@@ -1177,11 +1184,66 @@ app.post('/api/live/reset', (_req, res) => {
   res.json({ ok: true, liveStats: detector.getLiveStats() });
 });
 
+function setTechnoModeState(active, { source = 'studio', triggerHeroCard = true } = {}) {
+  const on = Boolean(active);
+  appState.config.technoMode = on;
+  persistAndSync();
+  io.emit('config:update', getPublicConfig());
+
+  const payload = {
+    active: on,
+    source,
+    triggerHeroCard: Boolean(on && triggerHeroCard),
+    person: on
+      ? {
+          id: `techno-${Date.now()}`,
+          nickname: '@drive:o',
+          username: 'drive:o',
+          avatarUrl: '',
+          level: 50,
+          badgeText: 'RAVE',
+          subtitle: '⚡ MODO TECNO · RAVE ⚡',
+          bannerText: '⚡ MODO TECNO ACTIVADO · @drive:o ⚡',
+          tierLabel: 'RAVE MODE · SINCRONIZADO AL BEAT',
+          footerText: '🎧 @drive:o · MODO RAVE ACTIVO EN TODAS LAS ANIMACIONES 🎧',
+          isTechnoHero: true
+        }
+      : null,
+    timestamp: new Date().toISOString()
+  };
+
+  io.emit('showcase:techno', payload);
+  if (source === 'voice') {
+    io.emit('voice:feedback', {
+      ok: true,
+      message: on ? '⚡ ¡MODO TECNO ACTIVADO! (@drive:o)' : 'Modo Tecno desactivado'
+    });
+  }
+  return payload;
+}
+
+app.post('/api/live/techno', (req, res) => {
+  const active = Boolean(req.body?.active);
+  const source = String(req.body?.source || 'studio');
+  const triggerHeroCard = req.body?.triggerHeroCard !== false;
+  const payload = setTechnoModeState(active, { source, triggerHeroCard });
+  res.json({ ok: true, techno: payload });
+});
+
 app.post('/api/live/trigger', async (req, res) => {
   const category = String(req.body?.category || '').trim().toLowerCase();
   const count = req.body?.count === 1 ? 1 : 3;
   const simulate = Boolean(req.body?.simulate);
   const source = String(req.body?.source || 'studio');
+
+  if (category === 'techno-on' || category === 'techno') {
+    const payload = setTechnoModeState(true, { source, triggerHeroCard: true });
+    return res.json({ ok: true, category: 'techno-on', techno: payload });
+  }
+  if (category === 'techno-off') {
+    const payload = setTechnoModeState(false, { source, triggerHeroCard: false });
+    return res.json({ ok: true, category: 'techno-off', techno: payload });
+  }
 
   if (category === 'club' || category === 'normal' || category === 'mvp') {
     io.emit('showcase:return-club', { source });
@@ -1197,6 +1259,11 @@ app.post('/api/live/trigger', async (req, res) => {
   }
 
   if (category === 'subscriber' || category === 'superfan') {
+    if (!simulate && appState.config.enableSubscriberAlerts === false) {
+      const msg = 'Suscriptores y Super Fans está desactivado manualmente.';
+      if (source === 'voice') io.emit('voice:feedback', { ok: false, message: msg });
+      return res.status(403).json({ ok: false, error: msg });
+    }
     const isSuper = category === 'superfan';
     const recent = detector.getLiveStats().recentSubscribers.find((s) => (isSuper ? s.kind === 'superfan' : true));
     const base = (!simulate && recent) ? recent : {
@@ -1224,6 +1291,23 @@ app.post('/api/live/trigger', async (req, res) => {
   }
 
   if (['battle', 'donors', 'taptap', 'chat'].includes(category)) {
+    const enabledCheck = {
+      battle: appState.config.autoBattleTop3 !== false,
+      donors: appState.config.enableDonorsRanking !== false,
+      taptap: appState.config.enableTapTapRanking !== false,
+      chat: appState.config.enableChatRanking !== false
+    };
+    if (!simulate && !enabledCheck[category]) {
+      const namesOff = {
+        battle: 'Batalla PK',
+        donors: 'Top Donadores',
+        taptap: 'Top Tap Tap',
+        chat: 'Top Chat'
+      };
+      const msg = `${namesOff[category]} está desactivado manualmente. Actívalo primero en Studio.`;
+      if (source === 'voice') io.emit('voice:feedback', { ok: false, message: msg });
+      return res.status(403).json({ ok: false, error: msg });
+    }
     const result = await emitLiveRankingSequence(category, { count, simulate, source });
     if (!result.ok) {
       return res.status(404).json(result);
@@ -1281,6 +1365,14 @@ io.on('connection', async (socket) => {
       persistAndSync();
       io.emit('config:update', getPublicConfig());
       io.emit('voice:feedback', { ok: true, message: on ? 'Pantalla encendida' : 'Pantalla en espera' });
+      return;
+    }
+    if (action === 'techno-on') {
+      setTechnoModeState(true, { source: 'voice', triggerHeroCard: true });
+      return;
+    }
+    if (action === 'techno-off') {
+      setTechnoModeState(false, { source: 'voice', triggerHeroCard: false });
       return;
     }
     if (action === 'club' || action === 'normal') {

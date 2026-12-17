@@ -1996,7 +1996,7 @@ function syncTechnoVisualState(active, restartAudio = false) {
 
   if ($('cfg-techno-mode')) $('cfg-techno-mode').checked = on;
   if ($('btn-techno-toggle')) {
-    $('btn-techno-toggle').textContent = on ? '🛑 APAGAR MODO TECNO' : '⚡ ACTIVAR MODO TECNO (@drive:o)';
+    $('btn-techno-toggle').textContent = on ? '🛑 APAGAR MODO TECNO' : '⚡ ACTIVAR MODO TECNO / RAVE';
     $('btn-techno-toggle').className = on ? 'btn btn-power' : 'btn btn-pink';
   }
   if ($('btn-hud-techno')) {
@@ -2027,7 +2027,7 @@ async function setTechnoModeRemote(active, source = 'studio') {
     await fetch('/api/live/techno', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active: next, source, triggerHeroCard: next })
+      body: JSON.stringify({ active: next, source, triggerHeroCard: false })
     });
   } finally {
     setTimeout(() => { technoToggleLock = false; }, 350);

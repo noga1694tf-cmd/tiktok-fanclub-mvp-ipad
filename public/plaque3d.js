@@ -3325,22 +3325,22 @@ export class BlenderPlaqueEngine {
     const tanHalfH = tanHalfV * aspect;
 
     // En pantalla completa pura (sin HUD ni textos), la medalla se amplía casi de borde a borde;
-    // en Modo Tecno deja margen vertical y lateral automático para que los saltos y rebote SIEMPRE quepan completos en pantalla!
+    // en Modo Tecno se mantiene GRANDE (~87–89%) jugando justo al límite del salto sin cortarse!
     const fillH = this.technoMode
-      ? (this.fullscreenPure ? 0.74 : 0.66)
+      ? (this.fullscreenPure ? 0.87 : 0.73)
       : (this.fullscreenPure ? 0.96 : 0.75);
     const fillW = this.technoMode
-      ? (this.fullscreenPure ? 0.80 : 0.78)
+      ? (this.fullscreenPure ? 0.89 : 0.84)
       : (this.fullscreenPure ? 0.95 : 0.85);
 
-    const padW = this.technoMode ? 1.12 : (this.fullscreenPure ? 1.00 : 1.07);
-    const padH = this.technoMode ? 1.16 : (this.fullscreenPure ? 0.97 : 1.05);
+    const padW = this.technoMode ? 1.03 : (this.fullscreenPure ? 1.00 : 1.07);
+    const padH = this.technoMode ? 1.04 : (this.fullscreenPure ? 0.97 : 1.05);
     const boxW = Math.max(4.3, (this.activePlaqueW || 4.4) * s * padW);
     const boxH = Math.max(4.4, (this.activePlaqueH || 4.6) * s * padH);
 
     const zForH = (boxH * 0.5) / (tanHalfV * fillH);
     const zForW = (boxW * 0.5) / (tanHalfH * fillW);
-    this.baseCamZ = Math.max(zForH, zForW) + (this.technoMode ? 0.45 : (this.fullscreenPure ? 0.06 : 0.28));
+    this.baseCamZ = Math.max(zForH, zForW) + (this.technoMode ? (this.fullscreenPure ? 0.14 : 0.30) : (this.fullscreenPure ? 0.06 : 0.28));
     this.camera.position.z = this.baseCamZ;
     this.camera.updateProjectionMatrix();
   }
@@ -3903,12 +3903,12 @@ export class BlenderPlaqueEngine {
         0.016 + colA.b * (0.020 + beat * (0.032 + hard * 0.03))
       );
 
-      // SALTO Y BAILE CENTRADO DE FRENTE (centrado verticalmente entre -0.22 y +0.46 -> nunca se corta arriba en pantalla completa!)
+      // SALTO Y BAILE CENTRADO DE FRENTE jugando justo al límite de la pantalla grande (-0.16 a +0.26 sin cortarse!)
       const hardBlend = Math.max(0, Math.min(1, (hard - 0.30) / 0.42));
-      ravePosY = Math.min(0.68, this.raveJumpY * (0.78 + hardBlend * 0.34)) - 0.22;
-      // Squash & stretch elástico real en el salto (se comprime ligeramente al golpear el beat y se estira al subir!)
-      const pulse = bass * (0.045 + hardBlend * 0.04) + beat * (0.035 + hardBlend * 0.05);
-      const airStretch = Math.min(0.08, this.raveJumpY * 0.11);
+      ravePosY = Math.min(0.42, this.raveJumpY * (0.58 + hardBlend * 0.26)) - 0.16;
+      // Squash & stretch elástico real en el salto
+      const pulse = bass * (0.04 + hardBlend * 0.035) + beat * (0.032 + hardBlend * 0.045);
+      const airStretch = Math.min(0.065, this.raveJumpY * 0.085);
       raveScaleX = 1.0 + pulse - airStretch * 0.35;
       raveScaleY = 1.0 + pulse + airStretch;
       raveScaleZ = 1.0 + pulse;
@@ -3918,8 +3918,8 @@ export class BlenderPlaqueEngine {
       raveRotY = this.raveSpinAngle;
       raveRotZ = this.raveDanceDir * beat * (0.03 + hardBlend * 0.045);
 
-      const fovScale = this.fullscreenPure ? 0.52 : 1.0;
-      camFovOffset -= beat * (1.2 + hardBlend * 1.5) * fovScale;
+      const fovScale = this.fullscreenPure ? 0.40 : 0.90;
+      camFovOffset -= beat * (1.1 + hardBlend * 1.4) * fovScale;
       this.bloomImpulse = Math.max(this.bloomImpulse, 0.05 + beat * (0.09 + hardBlend * 0.09));
 
       this.raveBurstCooldown = Math.max(0, this.raveBurstCooldown - realDt);

@@ -403,7 +403,7 @@ export class LaysVoiceAssistant {
       if (/\b(quitar|quita|desactivar|desactiva|apagar|apaga|salir|parar|para|detener|deten|sin|off|normal|cerrar)\b/.test(t)) {
         return { action: 'techno-off', count: 1, simulate: false, label: 'Desactivar Modo Tecno' };
       }
-      return { action: 'techno-on', count: 1, simulate: false, label: '⚡ MODO TECNO (@drive:o)' };
+      return { action: 'techno-on', count: 1, simulate: false, label: '⚡ MODO TECNO / RAVE' };
     }
     if (/\b(apagar\s*musica|quitar\s*musica|parar\s*musica|silenciar\s*musica|quita\s*la\s*musica)\b/.test(t)) {
       return { action: 'techno-off', count: 1, simulate: false, label: 'Desactivar Modo Tecno' };

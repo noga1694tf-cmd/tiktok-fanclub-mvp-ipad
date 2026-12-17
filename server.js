@@ -1202,9 +1202,9 @@ app.post('/api/live/reset', (_req, res) => {
   res.json({ ok: true, liveStats: detector.getLiveStats() });
 });
 
-function setTechnoModeState(active, { source = 'studio', triggerHeroCard = true } = {}) {
+function setTechnoModeState(active, { source = 'studio' } = {}) {
   const on = Boolean(active);
-  // Evitar disparos repetidos desde voz si el Modo Tecno YA está encendido (no reiniciar canción ni repetir @drive:o!)
+  // Evitar disparos repetidos desde voz si el Modo Tecno YA está encendido (no reiniciar canción!)
   if (on && appState.config.technoMode === true && source === 'voice') {
     return { active: true, skippedDuplicate: true };
   }
@@ -1216,25 +1216,12 @@ function setTechnoModeState(active, { source = 'studio', triggerHeroCard = true 
   persistAndSync();
   io.emit('config:update', getPublicConfig());
 
+  // Mantiene los MVPs / animación actual en pantalla sin interrumpir ni reemplazar el nombre!
   const payload = {
     active: on,
     source,
-    triggerHeroCard: Boolean(on && triggerHeroCard),
-    person: on
-      ? {
-          id: `techno-${Date.now()}`,
-          nickname: '@drive:o',
-          username: 'drive:o',
-          avatarUrl: '',
-          level: 50,
-          badgeText: 'RAVE',
-          subtitle: '⚡ MODO TECNO · RAVE ⚡',
-          bannerText: '⚡ MODO TECNO ACTIVADO · @drive:o ⚡',
-          tierLabel: 'RAVE MODE · SINCRONIZADO AL BEAT',
-          footerText: '🎧 @drive:o · MODO RAVE ACTIVO EN TODAS LAS ANIMACIONES 🎧',
-          isTechnoHero: true
-        }
-      : null,
+    triggerHeroCard: false,
+    person: null,
     timestamp: new Date().toISOString()
   };
 
@@ -1242,7 +1229,7 @@ function setTechnoModeState(active, { source = 'studio', triggerHeroCard = true 
   if (source === 'voice') {
     io.emit('voice:feedback', {
       ok: true,
-      message: on ? '⚡ ¡MODO TECNO ACTIVADO! (@drive:o)' : 'Modo Tecno desactivado'
+      message: on ? '⚡ ¡MODO TECNO / RAVE ACTIVADO!' : 'Modo Tecno desactivado'
     });
   }
   return payload;
@@ -1251,8 +1238,7 @@ function setTechnoModeState(active, { source = 'studio', triggerHeroCard = true 
 app.post('/api/live/techno', (req, res) => {
   const active = Boolean(req.body?.active);
   const source = String(req.body?.source || 'studio');
-  const triggerHeroCard = req.body?.triggerHeroCard !== false;
-  const payload = setTechnoModeState(active, { source, triggerHeroCard });
+  const payload = setTechnoModeState(active, { source });
   res.json({ ok: true, techno: payload });
 });
 

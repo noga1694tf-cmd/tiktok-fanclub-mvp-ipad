@@ -166,7 +166,7 @@
         <h2>5. 🎧 Modo Tecno, Rankings Manuales y Voz "Lays" (Opcional)</h2>
         <p style="font-size:12.5px; color:#cbd5e1;">Activa o desactiva manualmente en el iPad, o enciende <strong>"Lays"</strong> para usar voz: <em>"Lays, modo tecno"</em>, <em>"Lays, quitar tecno"</em>, <em>"Lays, top donador"</em>, <em>"Lays, top tap tap"</em>, <em>"Lays, top chat"</em> o <em>"Lays, batalla"</em>.</p>
         <div class="row">
-          <button id="btn-ctrl-techno" class="btn-pink" style="flex:1;">⚡ ACTIVAR MODO TECNO (@drive:o)</button>
+          <button id="btn-ctrl-techno" class="btn-pink" style="flex:1;">⚡ ACTIVAR MODO TECNO / RAVE</button>
           <button id="btn-ctrl-voice" class="btn-primary" style="flex:1;">🎙️ Activar "Lays" (Voz Opcional)</button>
           <span id="ctrl-voice-status" class="pill" style="font-size:12px;">🎙️ Voz apagada</span>
         </div>
@@ -228,7 +228,7 @@
       $('sound').checked = Boolean(cfg.soundEnabled);
       isTechnoOn = Boolean(cfg.technoMode);
       if ($('btn-ctrl-techno')) {
-        $('btn-ctrl-techno').textContent = isTechnoOn ? '🛑 APAGAR MODO TECNO' : '⚡ ACTIVAR MODO TECNO (@drive:o)';
+        $('btn-ctrl-techno').textContent = isTechnoOn ? '🛑 APAGAR MODO TECNO' : '⚡ ACTIVAR MODO TECNO / RAVE';
         $('btn-ctrl-techno').className = isTechnoOn ? 'btn-power' : 'btn-pink';
       }
       ctrlVoice.setConfig({
@@ -336,9 +336,9 @@
       await fetch('/api/live/techno', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active: next, source: 'control', triggerHeroCard: next })
+        body: JSON.stringify({ active: next, source: 'control', triggerHeroCard: false })
       });
-      $('ctrl-live-msg').textContent = next ? '⚡ ¡Modo Tecno (@drive:o) activado en el iPad!' : 'Modo Tecno desactivado.';
+      $('ctrl-live-msg').textContent = next ? '⚡ ¡Modo Tecno / Rave activado en el iPad!' : 'Modo Tecno desactivado.';
     });
 
     $('btn-ctrl-voice').addEventListener('click', () => {

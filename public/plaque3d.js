@@ -780,8 +780,12 @@ export class BlenderPlaqueEngine {
   // =========================================================================
   initRaveRig() {
     this.technoMode = false;
-    this.raveEnergy = { bass: 0, mid: 0, high: 0, beat: 0 };
+    this.raveEnergy = { bass: 0, mid: 0, high: 0, beat: 0, beatCount: 0, hard: 0 };
     this.raveBurstCooldown = 0;
+    this.raveDanceDir = 1;
+    this.raveJumpVel = 0;
+    this.raveJumpY = 0;
+    this.lastRaveBeatCount = -1;
 
     this.raveGroup = new THREE.Group();
     this.raveGroup.visible = false;
@@ -2324,10 +2328,10 @@ export class BlenderPlaqueEngine {
 
     const cssFont = this.resolveCssFontFamily(fontFamily);
     const fontStack = `'${cssFont}', 'Montserrat', 'Segoe UI', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Hiragino Sans', 'Meiryo', sans-serif`;
-    const basePx = isSubtitle ? 92 : (cleanLines.length > 1 ? 108 : 138);
-    const lineGapPx = Math.round(basePx * 0.24);
-    const padX = 56;
-    const padY = 44;
+    const basePx = isSubtitle ? 112 : (cleanLines.length > 1 ? 148 : 184);
+    const lineGapPx = Math.round(basePx * 0.14);
+    const padX = 28;
+    const padY = 24;
 
     const measureCanvas = document.createElement('canvas');
     const mctx = measureCanvas.getContext('2d');
@@ -2340,10 +2344,9 @@ export class BlenderPlaqueEngine {
     const cw = Math.min(2048, Math.max(256, contentW + padX * 2));
     const ch = Math.min(1024, Math.max(160, contentH + padY * 2));
 
-    // Escala horizontal suave si el texto es muy largo para que quepa nítido dentro del canvas
     const drawScale = contentW + padX * 2 > cw ? (cw - padX * 2) / contentW : 1.0;
-    const finalPx = Math.max(36, Math.round(basePx * drawScale));
-    const finalGap = Math.round(finalPx * 0.24);
+    const finalPx = Math.max(44, Math.round(basePx * drawScale));
+    const finalGap = Math.round(finalPx * 0.14);
     const totalDrawH = cleanLines.length * finalPx + (cleanLines.length - 1) * finalGap;
 
     const makeCanvas = () => {
@@ -2449,22 +2452,62 @@ export class BlenderPlaqueEngine {
     drawStyledLines(fctx, false);
     drawStyledLines(sctx, true);
 
-    const frontTex = new THREE.CanvasTexture(frontCanvas);
+    // Recorte exacto al píxel (elimina márgenes transparentes desperdiciados -> letras ~50% MÁS GRANDES y legibles en directo!)
+    const trimCanvasPair = (cFront, cSide) => {
+      const ctx = cFront.getContext('2d');
+      const img = ctx.getImageData(0, 0, cFront.width, cFront.height);
+      const d = img.data;
+      const W = cFront.width;
+      const H = cFront.height;
+      let minX = W;
+      let minY = H;
+      let maxX = 0;
+      let maxY = 0;
+      for (let y = 0; y < H; y += 2) {
+        for (let x = 0; x < W; x += 2) {
+          if (d[(y * W + x) * 4 + 3] > 20) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX <= minX || maxY <= minY) return { f: cFront, s: cSide, w: W, h: H };
+      const margin = 8;
+      const sx = Math.max(0, minX - margin);
+      const sy = Math.max(0, minY - margin);
+      const sw = Math.min(W - sx, (maxX - minX) + margin * 2 + 2);
+      const sh = Math.min(H - sy, (maxY - minY) + margin * 2 + 2);
+      const cf = document.createElement('canvas');
+      cf.width = sw;
+      cf.height = sh;
+      cf.getContext('2d').drawImage(cFront, sx, sy, sw, sh, 0, 0, sw, sh);
+      const cs = document.createElement('canvas');
+      cs.width = sw;
+      cs.height = sh;
+      cs.getContext('2d').drawImage(cSide, sx, sy, sw, sh, 0, 0, sw, sh);
+      return { f: cf, s: cs, w: sw, h: sh };
+    };
+
+    const trimmed = trimCanvasPair(frontCanvas, sideCanvas);
+
+    const frontTex = new THREE.CanvasTexture(trimmed.f);
     frontTex.colorSpace = THREE.SRGBColorSpace;
     frontTex.anisotropy = 8;
     frontTex.userData = { disposeOnClear: true };
 
-    const sideTex = new THREE.CanvasTexture(sideCanvas);
+    const sideTex = new THREE.CanvasTexture(trimmed.s);
     sideTex.colorSpace = THREE.SRGBColorSpace;
     sideTex.anisotropy = 4;
     sideTex.userData = { disposeOnClear: true };
 
-    // Escala exacta en unidades 3D respetando el ancho y alto seguro del nameplate
-    const aspect = cw / ch;
-    let worldW = safeW * 1.03;
+    // Escala exacta llenando todo el ancho/alto útil del nameplate (súper legible en cámara!)
+    const aspect = trimmed.w / Math.max(1, trimmed.h);
+    let worldW = safeW * 1.06;
     let worldH = worldW / aspect;
-    if (worldH > targetH * 1.18) {
-      worldH = targetH * 1.18;
+    if (worldH > targetH * 1.15) {
+      worldH = targetH * 1.15;
       worldW = worldH * aspect;
     }
 
@@ -2833,22 +2876,22 @@ export class BlenderPlaqueEngine {
 
     let usedTwoLines = false;
     if (!canUseGeoName) {
-      // MODO 3D HÍBRIDO CON EMOJIS A COLOR + UNICODE TIKTOK (ej. 🍁🦈🐉C̶a̶m̶a̶r̶o̶n̶🐉🧿🍀, Ҝ卂尺iTㄖㄥ 🍁 💜, Hasz 🦋🍁)
+      // MODO 3D HÍBRIDO CON EMOJIS A COLOR + UNICODE TIKTOK (tamaño grande, recorte exacto al píxel!)
       const gCount = this.splitGraphemes(rawName).length;
-      const pair = gCount >= 16 ? splitTwoLines(rawName) : null;
+      const pair = gCount >= 12 ? splitTwoLines(rawName) : null;
       const linesToDraw = pair || [rawName];
       usedTwoLines = linesToDraw.length > 1;
       const richTargetH = showHandle
-        ? maxH * (usedTwoLines ? 0.66 : 0.56)
-        : maxH * (usedTwoLines ? 0.82 : 0.72);
+        ? maxH * (usedTwoLines ? 0.68 : 0.62)
+        : maxH * (usedTwoLines ? 0.86 : 0.78);
       const richGroup = this.createRich3DTextGroup(linesToDraw, {
         fontFamily: config.fontFamily || 'Cinzel',
         textFinish: config.textFinish || 'auto',
         baseColor: config.nameColor || '#ffffff',
         pal,
         accentSource,
-        safeW: safeW * Math.min(1.06, 0.96 + (userTextScale - 1.0) * 0.25),
-        targetH: richTargetH * Math.min(1.12, Math.max(0.85, userTextScale)),
+        safeW: safeW * Math.min(1.12, 1.02 + (userTextScale - 1.0) * 0.35),
+        targetH: richTargetH * Math.min(1.18, Math.max(0.85, userTextScale)),
         depth: textDepth,
         isSubtitle: false
       });
@@ -3708,67 +3751,123 @@ export class BlenderPlaqueEngine {
       }
     }
 
-    // MODO TECNO / RAVE: sincronización 60 FPS de láseres DMX, luces neón, pulso de graves y estrobo!
+    // MODO TECNO / RAVE 2 ETAPAS: HALO AL RITMO DEL BEAT + BAILE RAVE NORMAL vs SALTOS Y BAILE TECNO EN PARTES HARD!
     let raveScaleBoost = 1.0;
-    let raveRotZ = 0;
+    let ravePosX = 0;
+    let ravePosY = 0;
     let raveRotX = 0;
+    let raveRotY = 0;
+    let raveRotZ = 0;
     if (this.technoMode && this.raveGroup) {
       const bass = Math.max(0, Math.min(1, Number(this.raveEnergy?.bass || 0)));
       const mid = Math.max(0, Math.min(1, Number(this.raveEnergy?.mid || 0)));
       const beat = Math.max(0, Math.min(1, Number(this.raveEnergy?.beat || 0)));
+      const hard = Math.max(0, Math.min(1, Number(this.raveEnergy?.hard || 0)));
+      const beatCount = Number(this.raveEnergy?.beatCount || 0);
       const tRave = this.t;
 
-      const hueA = (tRave * 0.22) % 1.0;
-      const hueB = (hueA + 0.42) % 1.0;
+      // En cada golpe de bombo real, alternar dirección de baile (izquierda <-> derecha) y lanzar salto físico en partes HARD!
+      if (beatCount !== this.lastRaveBeatCount) {
+        this.lastRaveBeatCount = beatCount;
+        if (hard >= 0.42) {
+          // ¡PARTE HARD / DROP! Salto elástico sincronizado con el bombo!
+          this.raveJumpVel = 2.4 + hard * 2.2;
+        } else {
+          // Groove rave normal: pequeño bote rítmico
+          this.raveJumpVel = Math.max(this.raveJumpVel, 0.95 + bass * 0.65);
+        }
+      }
+      // Física de salto elástico con gravedad rápida para caer justo a tiempo para el siguiente beat
+      this.raveJumpVel -= (11.5 + hard * 7.0) * realDt;
+      this.raveJumpY = Math.max(0, this.raveJumpY + this.raveJumpVel * realDt);
+      if (this.raveJumpY <= 0 && this.raveJumpVel < 0) {
+        this.raveJumpY = 0;
+        this.raveJumpVel = 0;
+      }
+
+      const targetDir = beatCount % 2 === 0 ? 1 : -1;
+      this.raveDanceDir += (targetDir - this.raveDanceDir) * Math.min(1, realDt * (7.5 + hard * 8.5));
+
+      const hueA = (tRave * (0.20 + hard * 0.28)) % 1.0;
+      const hueB = (hueA + 0.44) % 1.0;
       const colA = new THREE.Color().setHSL(hueA, 1.0, 0.54);
       const colB = new THREE.Color().setHSL(hueB, 1.0, 0.54);
 
       this.raveLightL.color.copy(colA);
-      this.raveLightL.intensity = 2.6 + bass * 6.5 + beat * 4.0;
-      this.raveLightL.position.x = -4.2 + Math.sin(tRave * 3.8) * 1.8;
-      this.raveLightL.position.y = 2.4 + Math.cos(tRave * 2.9) * 1.6;
+      this.raveLightL.intensity = 2.6 + bass * 6.5 + beat * (3.8 + hard * 3.2);
+      this.raveLightL.position.x = -4.2 + Math.sin(tRave * (3.6 + hard * 3.0)) * 2.0;
+      this.raveLightL.position.y = 2.4 + Math.cos(tRave * (2.8 + hard * 2.5)) * 1.8;
 
       this.raveLightR.color.copy(colB);
-      this.raveLightR.intensity = 2.6 + mid * 6.0 + beat * 3.8;
-      this.raveLightR.position.x = 4.2 + Math.cos(tRave * 3.5) * 1.8;
-      this.raveLightR.position.y = -2.0 + Math.sin(tRave * 3.2) * 1.6;
+      this.raveLightR.intensity = 2.6 + mid * 6.0 + beat * (3.6 + hard * 3.2);
+      this.raveLightR.position.x = 4.2 + Math.cos(tRave * (3.4 + hard * 3.0)) * 2.0;
+      this.raveLightR.position.y = -2.0 + Math.sin(tRave * (3.1 + hard * 2.5)) * 1.8;
 
-      const strobeGate = Math.sin(tRave * 32.0) > 0.45 ? 1.0 : 0.0;
-      this.raveStrobeLight.intensity = beat > 0.65 ? (3.2 * beat * (0.4 + 0.6 * strobeGate)) : 0.25;
-      this.raveStrobeLight.color.copy(beat > 0.8 ? new THREE.Color('#e0f2fe') : colA);
+      const strobeGate = Math.sin(tRave * (28.0 + hard * 22.0)) > 0.35 ? 1.0 : 0.0;
+      this.raveStrobeLight.intensity = beat > 0.55 ? ((2.8 + hard * 2.8) * beat * (0.35 + 0.65 * strobeGate)) : 0.25;
+      this.raveStrobeLight.color.copy(beat > 0.78 ? new THREE.Color('#e0f2fe') : colA);
 
       for (let i = 0; i < this.raveLaserBeams.length; i++) {
         const b = this.raveLaserBeams[i];
         const cfg = b.userData;
-        const sweep = Math.sin(tRave * cfg.speed + cfg.phase) * cfg.amp + Math.sin(tRave * 6.4 + i) * beat * 0.18;
+        const speedBoost = 1.0 + hard * 1.15;
+        const sweep = Math.sin(tRave * cfg.speed * speedBoost + cfg.phase) * (cfg.amp * (1 + hard * 0.35))
+          + Math.sin(tRave * 7.2 + i) * beat * (0.16 + hard * 0.24);
         b.rotation.z = cfg.baseAngle + sweep;
-        b.scale.x = 0.72 + bass * 0.95;
+        b.scale.x = 0.70 + bass * 0.95 + hard * 0.45;
         b.material.uniforms.uTime.value = tRave;
-        b.material.uniforms.uOpacity.value = 0.34 + bass * 0.48 + beat * 0.28;
+        b.material.uniforms.uOpacity.value = 0.34 + bass * 0.45 + beat * (0.28 + hard * 0.20);
         b.material.uniforms.uColor.value.copy(i % 2 === 0 ? colA : colB);
       }
 
-      this.raveRingUniforms.uTime.value = tRave;
+      // HALO / ARO SIGUIENDO EL RITMO DE LA CANCIÓN (escala, gira y palpita exactamente con el bombo!)
+      this.raveRingUniforms.uTime.value = tRave * (1.0 + hard * 0.9);
       this.raveRingUniforms.uBass.value = bass;
       this.raveRingUniforms.uBeat.value = beat;
       this.raveRingUniforms.uColorA.value.copy(colA);
       this.raveRingUniforms.uColorB.value.copy(colB);
+      if (this.raveRingMesh) {
+        const haloScale = 0.84 + bass * 0.26 + beat * (0.20 + hard * 0.16);
+        this.raveRingMesh.scale.setScalar(haloScale);
+        this.raveRingMesh.rotation.z += realDt * (0.55 + bass * 1.2 + hard * 2.4);
+      }
+      // También hacer que el halo de fondo principal (aura) y el aro 3D de la cápsula latan al ritmo!
+      this.auraUniforms.uBurst.value = Math.max(this.auraUniforms.uBurst.value, bass * 0.42 + beat * (0.48 + hard * 0.35));
+      if (this.activeCollection === 'capsules' && this.activeCapsuleEntry?.partsMap?.Part_Ring) {
+        const capRing = this.activeCapsuleEntry.partsMap.Part_Ring;
+        capRing.rotation.z += realDt * (1.4 + bass * 3.2 + hard * 4.5);
+        const rPulse = 1.0 + beat * (0.04 + hard * 0.055);
+        capRing.scale.set(rPulse, rPulse, 1.0);
+      }
 
       this.scene.background.setRGB(
-        0.02 + colB.r * (0.04 + beat * 0.06),
-        0.015 + colA.g * (0.03 + bass * 0.04),
-        0.055 + colA.b * (0.06 + beat * 0.08)
+        0.02 + colB.r * (0.04 + beat * (0.06 + hard * 0.06)),
+        0.015 + colA.g * (0.03 + bass * (0.04 + hard * 0.04)),
+        0.055 + colA.b * (0.06 + beat * (0.08 + hard * 0.06))
       );
 
-      raveScaleBoost = 1.0 + bass * 0.075 + beat * 0.035;
-      raveRotZ = Math.sin(tRave * 5.2) * (0.032 + bass * 0.035);
-      raveRotX = -beat * 0.055;
-      camFovOffset -= beat * 1.45;
-      this.bloomImpulse = Math.max(this.bloomImpulse, 0.04 + beat * 0.09);
+      // BAILE RAVE 2 ETAPAS:
+      // - Normal (hard < 0.45): groove rave elegante de lado a lado + cabezazo al beat
+      // - Muy Hard (hard >= 0.45): ¡SALTA AL BOMBO + SHUFFLE TECNO + GIROS RÁPIDOS!
+      const hardBlend = Math.max(0, Math.min(1, (hard - 0.32) / 0.42));
+      ravePosY = this.raveJumpY * (0.45 + hardBlend * 0.75) + beat * 0.08;
+      ravePosX =
+        Math.sin(tRave * 3.5) * 0.11 * (1 - hardBlend) +
+        this.raveDanceDir * (0.22 + beat * 0.18) * hardBlend;
+      raveRotZ =
+        this.raveDanceDir * (0.045 + beat * 0.055) * (1 - hardBlend) +
+        this.raveDanceDir * (0.09 + beat * 0.16) * hardBlend;
+      raveRotY =
+        Math.sin(tRave * 3.0) * 0.09 * (1 - hardBlend) +
+        this.raveDanceDir * (0.16 + beat * 0.24) * hardBlend;
+      raveRotX = -beat * (0.06 + hardBlend * 0.11);
+      raveScaleBoost = 1.0 + bass * (0.055 + hardBlend * 0.045) + beat * (0.03 + hardBlend * 0.065);
+      camFovOffset -= beat * (1.35 + hardBlend * 1.9);
+      this.bloomImpulse = Math.max(this.bloomImpulse, 0.04 + beat * (0.08 + hardBlend * 0.08));
 
       this.raveBurstCooldown = Math.max(0, this.raveBurstCooldown - realDt);
-      if (beat > 0.88 && this.raveBurstCooldown <= 0) {
-        this.raveBurstCooldown = 1.9;
+      if (beat > (0.86 - hardBlend * 0.12) && this.raveBurstCooldown <= 0) {
+        this.raveBurstCooldown = hardBlend > 0.5 ? 1.15 : 2.1;
         this.triggerRaveDropBurst();
       }
     }
@@ -3805,10 +3904,10 @@ export class BlenderPlaqueEngine {
     const baseS = Number(this.currentRenderState?.config?.plaqueScale ?? 1.0);
     this.plaquePivot.rotation.set(
       this.currentRx + extraRotX + raveRotX,
-      this.currentRy + extraRotY + this.backFlipAngle,
+      this.currentRy + extraRotY + raveRotY + this.backFlipAngle,
       extraRotZ + raveRotZ
     );
-    this.plaquePivot.position.set(extraPosX, -0.06 + floatY + extraPosY, extraPosZ);
+    this.plaquePivot.position.set(extraPosX + ravePosX, -0.06 + floatY + extraPosY + ravePosY, extraPosZ);
     this.plaquePivot.scale.setScalar(baseS * extraScale * raveScaleBoost);
     this.updateCapsuleArticulation(dt, realDt);
     this.plaquePivot.updateMatrixWorld(true);

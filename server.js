@@ -1204,6 +1204,14 @@ app.post('/api/live/reset', (_req, res) => {
 
 function setTechnoModeState(active, { source = 'studio', triggerHeroCard = true } = {}) {
   const on = Boolean(active);
+  // Evitar disparos repetidos desde voz si el Modo Tecno YA está encendido (no reiniciar canción ni repetir @drive:o!)
+  if (on && appState.config.technoMode === true && source === 'voice') {
+    return { active: true, skippedDuplicate: true };
+  }
+  if (!on && appState.config.technoMode === false && source === 'voice') {
+    return { active: false, skippedDuplicate: true };
+  }
+
   appState.config.technoMode = on;
   persistAndSync();
   io.emit('config:update', getPublicConfig());

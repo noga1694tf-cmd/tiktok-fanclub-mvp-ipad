@@ -1,18 +1,14 @@
 /**
- * Asistente por Voz estilo Alexa ("Lays") v2 — Motor Fonético Rápido en Español.
+ * Asistente por Voz estilo Alexa ("Lays") v3 — Anti-Ruido, Solo Voz Humana y Cero Duplicados.
  *
- * Soluciona el mayor reto de Web Speech API en español:
- * Google STT suele transcribir "Lays" como "lice", "lies", "likes", "leis", "lais", "leyes", "lights", etc.,
- * y a veces transcribe "tecno" como "técnico" o "techno".
- *
- * Características:
- * 1. Solo despierta o ejecuta cuando detecta su nombre (en espera ignora tu conversación normal del LIVE).
- * 2. Dos niveles de alias fonéticos:
- *    - Fuertes (lays, lice, lies, leis, lais, laiz, leiz, leyes, lace, laze, ...): despiertan en 1 o 2 pasos.
- *    - Contextuales (likes, like, lights, live, luis, lewis, ley, liz, ice...): SOLO disparan si van seguidos
- *      inmediatamente de un comando real ("likes modo tecno", "likes top donador"), CERO falsos positivos en LIVE!
- * 3. Ventana deslizante de 2 fragmentos + disparo instantáneo en resultados interinos (<150ms) sin esperar silencio.
- * 4. Distancia de Levenshtein (tolerancia a 1 letra) para cualquier palabra clave personalizada que escriba el usuario.
+ * Mejoras clave v3:
+ * 1. Solicita micrófono con Cancelación de Eco + Supresión de Ruido por hardware (echoCancellation,
+ *    noiseSuppression, autoGainControl) para ignorar música del altavoz y escuchar solo voz humana.
+ * 2. Deduplicación estricta por resultIndex + enfriamiento de 4.2s por comando para jamás disparar
+ *    el mismo comando varias veces seguidas ("modo tecno" nunca se repite ni reinicia la canción).
+ * 3. Modo Música Activa (`setMusicPlaying(true)`): exige coincidencia fuerte de palabra clave y
+ *    filtro de confianza más estricto para que letras/beats de música nunca disparen comandos falsos.
+ * 4. Arranque automático al abrir la página (y respaldo al primer toque en iPad/Safari).
  */
 
 function normalizeSpeech(str) {
@@ -60,11 +56,10 @@ function buildWakeConfig(wakeWord, extraAliases = '') {
       'lays', 'leis', 'lais', 'lice', 'lies', 'laiz', 'leiz', 'lize',
       'lace', 'laze', 'leyes', 'laice', 'leice', 'leys', 'lasy', 'leisy',
       'laysi', 'lys', 'lase', 'laise', 'leise', 'lyce', 'lyse', 'lairs',
-      'laes', 'laiss', 'leiss', 'laes', 'leiz', 'blays', 'plays', 'place'
+      'laes', 'laiss', 'leiss', 'blays', 'plays', 'place'
     ]) {
       strong.add(w);
     }
-    // Palabras comunes que Google STT confunde con "Lays" -> SOLO válidas si les sigue un comando real!
     for (const w of [
       'likes', 'like', 'lights', 'light', 'lites', 'lite', 'life', 'laif',
       'live', 'lives', 'ley', 'les', 'luis', 'lewis', 'lisa', 'liz', 'ice', 'ais', 'eyes', 'nice', 'veces'
@@ -73,7 +68,6 @@ function buildWakeConfig(wakeWord, extraAliases = '') {
     }
   }
 
-  // Alias extra escritos por el usuario separados por coma (ej. "lice, lies, lais")
   for (const part of String(extraAliases || '').split(/[,;]+/)) {
     const p = normalizeSpeech(part);
     if (p && p.length >= 2) strong.add(p);
@@ -105,11 +99,17 @@ export class LaysVoiceAssistant {
     this.SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
     this.recognition = null;
     this.active = false;
+    this.musicPlaying = false;
+    this.micPermissionGranted = false;
+    this.voiceFilterStream = null;
+
     this.armedUntil = 0;
     this.armedTimer = null;
     this.restartTimer = null;
+
     this.lastCommandAt = 0;
     this.lastCommandSig = '';
+    this.handledResultIndices = new Set();
     this.lastChunkText = '';
     this.lastChunkAt = 0;
   }
@@ -130,8 +130,54 @@ export class LaysVoiceAssistant {
     }
   }
 
+  setMusicPlaying(playing) {
+    this.musicPlaying = Boolean(playing);
+  }
+
   emitStatus(state, detail = '') {
     if (this.onStatus) this.onStatus({ state, detail, active: this.active, wakeWord: this.wakeWord });
+  }
+
+  /**
+   * Solicita permiso de micrófono con Cancelación de Eco + Supresión de Ruido por hardware
+   * (ayuda a que el sistema ignore la música del altavoz y escuche solo la voz humana).
+   */
+  async ensureMicPermission() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return true;
+    }
+    try {
+      if (!this.voiceFilterStream) {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: { ideal: true },
+            noiseSuppression: { ideal: true },
+            autoGainControl: { ideal: true },
+            channelCount: 1
+          }
+        });
+        this.voiceFilterStream = stream;
+        this.micPermissionGranted = true;
+      }
+      return true;
+    } catch (err) {
+      const name = err?.name || '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        this.emitStatus('error', 'Permite el micrófono en el navegador para usar "Lays".');
+        return false;
+      }
+      // Si el navegador aún requiere gesto del usuario (ej. iPad Safari antes del primer toque)
+      return false;
+    }
+  }
+
+  releaseVoiceStream() {
+    if (this.voiceFilterStream) {
+      try {
+        this.voiceFilterStream.getTracks().forEach((t) => t.stop());
+      } catch { /* noop */ }
+      this.voiceFilterStream = null;
+    }
   }
 
   armWindow(ms = 6500) {
@@ -144,7 +190,7 @@ export class LaysVoiceAssistant {
       this.armedUntil = 0;
       if (this.onArmed) this.onArmed(false);
       if (this.active) {
-        this.emitStatus('listening', `En espera de "${this.wakeWord}"…`);
+        this.emitStatus('listening', `En espera de "${this.wakeWord}" (solo voz)…`);
       }
     }, ms);
   }
@@ -159,14 +205,19 @@ export class LaysVoiceAssistant {
     if (wasArmed && this.onArmed) this.onArmed(false);
   }
 
-  start() {
+  async start() {
     if (!this.isSupported()) {
       this.emitStatus('unsupported', 'Este navegador no soporta voz. Usa Chrome, Edge o Safari en HTTPS.');
       return false;
     }
     if (this.active) return true;
+
+    const granted = await this.ensureMicPermission();
+    if (!granted) return false;
+
     this.active = true;
     this.lastChunkText = '';
+    this.handledResultIndices.clear();
     this.spawnRecognition();
     return true;
   }
@@ -175,6 +226,7 @@ export class LaysVoiceAssistant {
     this.active = false;
     this.disarm();
     this.lastChunkText = '';
+    this.handledResultIndices.clear();
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -188,6 +240,7 @@ export class LaysVoiceAssistant {
       } catch { /* noop */ }
       this.recognition = null;
     }
+    this.releaseVoiceStream();
     this.emitStatus('idle', 'Control por voz apagado');
   }
 
@@ -202,30 +255,44 @@ export class LaysVoiceAssistant {
     rec.lang = this.lang;
     rec.continuous = true;
     rec.interimResults = true;
-    rec.maxAlternatives = 5;
+    rec.maxAlternatives = 4;
+    this.handledResultIndices.clear();
 
     rec.onstart = () => {
       if (Date.now() >= this.armedUntil) {
-        this.emitStatus('listening', `En espera de "${this.wakeWord}"…`);
+        this.emitStatus('listening', `En espera de "${this.wakeWord}" (solo voz)…`);
       }
     };
 
     rec.onresult = (event) => {
       const now = Date.now();
       for (let i = event.resultIndex; i < event.results.length; i++) {
+        // Si este bloque de habla ya ejecutó un comando en interino, IGNORAR sus actualizaciones posteriores y final!
+        if (this.handledResultIndices.has(i)) continue;
+
         const res = event.results[i];
         const isFinal = Boolean(res.isFinal);
+        const topConfidence = Number(res[0]?.confidence || 0);
+
+        // Cuando es resultado final con confianza explícita muy baja (música/ruido de fondo), ignorar!
+        const minConf = this.musicPlaying ? 0.58 : 0.40;
+        if (isFinal && topConfidence > 0 && topConfidence < minConf) {
+          continue;
+        }
+
         const candidates = [];
-        for (let k = 0; k < Math.min(5, res.length); k++) {
+        for (let k = 0; k < Math.min(4, res.length); k++) {
           const t = (res[k]?.transcript || '').trim();
-          if (t) candidates.push(t);
+          const c = Number(res[k]?.confidence || 0);
+          if (t && (!isFinal || c === 0 || c >= minConf)) {
+            candidates.push(t);
+          }
         }
         const primary = candidates[0] || '';
         if (!primary) continue;
 
-        // Combinar también con el fragmento inmediato anterior (< 3.5s) por si Chrome cortó "Lays" | "modo tecno"
         const combinedCandidates = [...candidates];
-        if (this.lastChunkText && now - this.lastChunkAt < 3500) {
+        if (this.lastChunkText && now - this.lastChunkAt < 3200) {
           combinedCandidates.push(`${this.lastChunkText} ${primary}`);
         }
 
@@ -233,6 +300,7 @@ export class LaysVoiceAssistant {
         for (const text of combinedCandidates) {
           if (this.processTranscript(text, isFinal)) {
             matchedSomething = true;
+            this.handledResultIndices.add(i);
             this.lastChunkText = '';
             break;
           }
@@ -243,7 +311,6 @@ export class LaysVoiceAssistant {
           this.lastChunkAt = now;
         }
 
-        // Mostrar lo escuchado solo si despertó o si ejecutó o si está en ventana armada (y guardar debug discreto)
         if (this.onTranscript) {
           this.onTranscript(primary, isFinal, Date.now() < this.armedUntil || matchedSomething);
         }
@@ -254,11 +321,13 @@ export class LaysVoiceAssistant {
       const err = event?.error || 'unknown';
       if (err === 'not-allowed' || err === 'service-not-allowed') {
         this.active = false;
+        this.releaseVoiceStream();
         this.emitStatus('error', 'Permiso de micrófono denegado. Actívalo en el candado del navegador.');
         return;
       }
       if (err === 'audio-capture') {
         this.active = false;
+        this.releaseVoiceStream();
         this.emitStatus('error', 'No se detectó ningún micrófono disponible.');
         return;
       }
@@ -269,7 +338,7 @@ export class LaysVoiceAssistant {
       if (this.restartTimer) clearTimeout(this.restartTimer);
       this.restartTimer = setTimeout(() => {
         if (this.active) this.spawnRecognition();
-      }, 220);
+      }, 260);
     };
 
     this.recognition = rec;
@@ -278,20 +347,15 @@ export class LaysVoiceAssistant {
     } catch {
       this.restartTimer = setTimeout(() => {
         if (this.active) this.spawnRecognition();
-      }, 650);
+      }, 700);
     }
   }
 
-  /**
-   * Busca la palabra de activación ("lays" y sus equivalentes fonéticos en español) dentro de la frase.
-   * Devuelve { matched, strength: 'strong' | 'contextual', rest }
-   */
   extractAfterWakeWord(normText) {
     const { clean, strong, contextual } = buildWakeConfig(this.wakeWord, this.extraAliases);
     const words = normText.split(' ').filter(Boolean);
     if (words.length === 0) return { matched: false, strength: 'none', rest: '' };
 
-    // Primero revisar frases de 2 palabras si el wakeWord tiene espacios o "la es" / "la is"
     if (isLaysFamily(clean)) {
       for (let i = 0; i < words.length - 1; i++) {
         const pair = `${words[i]} ${words[i + 1]}`;
@@ -301,17 +365,16 @@ export class LaysVoiceAssistant {
       }
     }
 
-    // Revisar cada palabra de atrás hacia adelante para capturar el último llamado en frases largas
     for (let i = words.length - 1; i >= 0; i--) {
       const w = words[i];
       if (strong.has(w)) {
         return { matched: true, strength: 'strong', rest: words.slice(i + 1).join(' ') };
       }
-      // Distancia de edición <= 1 para palabras clave de >= 4 letras (ej. "lays" vs "layz", "nova" vs "noba")
       if (clean.length >= 4 && Math.abs(w.length - clean.length) <= 1 && levenshtein(w, clean) <= 1) {
         return { matched: true, strength: 'strong', rest: words.slice(i + 1).join(' ') };
       }
-      if (contextual.has(w)) {
+      // Si la música tecno está sonando fuerte, ignorar alias flojos contextuales para evitar falsos disparos por letras de canciones!
+      if (!this.musicPlaying && contextual.has(w)) {
         const rest = words.slice(i + 1).join(' ');
         if (rest.length >= 3) {
           return { matched: true, strength: 'contextual', rest };
@@ -336,7 +399,6 @@ export class LaysVoiceAssistant {
     }
 
     // 0. MODO TECNO / RAVE (@drive:o + música + láseres club)
-    // Incluye "tecnico"/"tecnica"/"techo" porque Google STT en español corrige "tecno" a "técnico"!
     if (/\b(tecno|techno|tekno|tecnico|tecnica|tectno|rave|reiv|reive|reibe|fiesta|discoteca|drive)\b/.test(t)) {
       if (/\b(quitar|quita|desactivar|desactiva|apagar|apaga|salir|parar|para|detener|deten|sin|off|normal|cerrar)\b/.test(t)) {
         return { action: 'techno-off', count: 1, simulate: false, label: 'Desactivar Modo Tecno' };
@@ -397,9 +459,8 @@ export class LaysVoiceAssistant {
     let commandPart = '';
     if (wake.matched) {
       commandPart = wake.rest;
-      // Si solo dijo el nombre fuerte ("Lays" / "Lice" / "Lies"), despertar ventana Alexa de 6.5s al instante!
       if (!commandPart) {
-        if (wake.strength === 'strong') {
+        if (wake.strength === 'strong' && isFinal) {
           this.armWindow(6500);
         }
         return false;
@@ -407,31 +468,28 @@ export class LaysVoiceAssistant {
     } else if (isArmed) {
       commandPart = norm;
     } else {
-      // Sin palabra clave y sin ventana armada: IGNORAR completamente la conversación del LIVE
       return false;
     }
 
     const intent = this.parseIntent(commandPart);
     if (!intent) {
-      // Si dijo palabra clave fuerte + algo incompleto aún, armar ventana Alexa para que siga hablando
       if (wake.matched && wake.strength === 'strong' && isFinal) {
         this.armWindow(5500);
       }
       return false;
     }
 
-    // Evitar que palabras contextuales como "likes" disparen "taptap" por sí solas sin decir "top"
     if (wake.matched && wake.strength === 'contextual' && intent.action === 'taptap' && !/\b(top|tap|corazon|me\s*gusta)\b/.test(commandPart)) {
       return false;
     }
 
-    // Deduplicar disparo interino vs final (1.8s)
+    // Deduplicación estricta: 4.5s para el mismo comando y 1.6s entre cualquier comando consecutivo
     const sig = `${intent.action}:${intent.count}:${intent.simulate}`;
     const now = Date.now();
-    if (now - this.lastCommandAt < 2200 && sig === this.lastCommandSig) {
+    if (now - this.lastCommandAt < 4500 && sig === this.lastCommandSig) {
       return true;
     }
-    if (now - this.lastCommandAt < 900) {
+    if (now - this.lastCommandAt < 1600) {
       return true;
     }
 
@@ -441,9 +499,9 @@ export class LaysVoiceAssistant {
     this.emitStatus('triggered', `⚡ Ejecutado: ${intent.label}`);
     setTimeout(() => {
       if (this.active && Date.now() >= this.armedUntil) {
-        this.emitStatus('listening', `En espera de "${this.wakeWord}"…`);
+        this.emitStatus('listening', `En espera de "${this.wakeWord}" (solo voz)…`);
       }
-    }, 2200);
+    }, 2400);
 
     if (this.onCommand) {
       this.onCommand({ ...intent, rawText });

@@ -1813,11 +1813,22 @@ laysVoice = new LaysVoiceAssistant({
   onCommand: (cmd) => {
     localUnlocked = true;
     sound.unlock();
-    sound.playVoiceConfirm();
-    if (cmd.action === 'techno-on' || cmd.action === 'techno-off') {
-      setTechnoModeRemote(cmd.action === 'techno-on', 'voice');
+    if (cmd.action === 'techno-on') {
+      if (config.technoMode) {
+        showVoiceToast('Modo Tecno ya está encendido');
+        return;
+      }
+      sound.playVoiceConfirm();
+      setTechnoModeRemote(true, 'voice');
       return;
     }
+    if (cmd.action === 'techno-off') {
+      if (!config.technoMode) return;
+      sound.playVoiceConfirm();
+      setTechnoModeRemote(false, 'voice');
+      return;
+    }
+    sound.playVoiceConfirm();
     if (cmd.action === 'power-on') {
       setPower(true);
       showVoiceToast('Pantalla encendida');
@@ -1845,19 +1856,45 @@ laysVoice = new LaysVoiceAssistant({
   }
 });
 
-function toggleVoiceListening() {
+async function toggleVoiceListening() {
   localUnlocked = true;
   sound.unlock();
   if (laysVoice.active) {
+    try { localStorage.setItem('lays_manual_off', '1'); } catch { /* noop */ }
     laysVoice.stop();
   } else {
+    try { localStorage.removeItem('lays_manual_off'); } catch { /* noop */ }
     laysVoice.setConfig({
       wakeWord: config.voiceWakeWord || 'lays',
+      extraAliases: config.voiceAliases || '',
       defaultCount: config.voiceDefaultCount === 1 ? 1 : 3
     });
-    laysVoice.start();
+    await laysVoice.start();
   }
 }
+
+// Activar "Lays" por defecto y pedir permiso del micrófono apenas entra a la página!
+// Si Safari/iPad requiere un primer toque antes de mostrar el permiso, se activa automáticamente en el primer toque.
+let voiceAutoInitTried = false;
+async function tryAutoStartLaysOnEntry() {
+  if (voiceAutoInitTried || !laysVoice || laysVoice.active) return;
+  try {
+    if (localStorage.getItem('lays_manual_off') === '1') return;
+  } catch { /* noop */ }
+  voiceAutoInitTried = true;
+  const started = await laysVoice.start();
+  if (!started) {
+    const unlockOnce = async () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      try {
+        if (localStorage.getItem('lays_manual_off') === '1') return;
+      } catch { /* noop */ }
+      if (!laysVoice.active) await laysVoice.start();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+  }
+}
+setTimeout(() => { tryAutoStartLaysOnEntry(); }, 450);
 
 if ($('btn-voice-toggle')) $('btn-voice-toggle').addEventListener('click', toggleVoiceListening);
 if ($('btn-hud-voice')) $('btn-hud-voice').addEventListener('click', toggleVoiceListening);
@@ -1955,6 +1992,7 @@ function stopRaveEnergyLoop() {
 function syncTechnoVisualState(active, restartAudio = false) {
   const on = Boolean(active);
   engine.setTechnoMode(on);
+  if (laysVoice) laysVoice.setMusicPlaying(on);
 
   if ($('cfg-techno-mode')) $('cfg-techno-mode').checked = on;
   if ($('btn-techno-toggle')) {

@@ -1,10 +1,10 @@
 /**
- * Reproductor de audio Tecno/Rave con analizador FFT en tiempo real (Web Audio API).
- * Detecta en vivo:
- * - bass, mid, high (0..1)
- * - beat (golpe instantáneo del bombo) + beatCount (contador de tiempos 1-2-3-4 para baile sincronizado)
- * - hardIntensity (0..1): distingue entre groove rave normal y los DROPS / partes muy HARD
- *   donde el emblema 3D se pone a saltar y bailar agresivamente al ritmo tecno!
+ * Reproductor de audio Tecno/Rave con analizador FFT adaptativo en tiempo real (Web Audio API).
+ * Diseñado específicamente para pistas tecno masterizadas (donde el bajo es muy denso):
+ * - Detecta cada golpe de bombo (kick) comparando el sub-bajo instantáneo contra su promedio móvil.
+ * - Incluye pulso de respaldo sincronizado cuando hay música sonando para que el emblema SIEMPRE
+ *   salte al ritmo sin quedarse quieto nunca.
+ * - Distingue groove normal vs partes MUY HARD / DROPS (`hard` 0..1) para disparar saltos altos y giros rave!
  */
 export class TechnoRavePlayer {
   constructor(src = '/audio/tecno-rave.mp3') {
@@ -16,12 +16,11 @@ export class TechnoRavePlayer {
     this.isPlaying = false;
     this.volume = 0.75;
 
-    this.prevBass = 0;
+    this.bassAvg = 0.30;
     this.beatHold = 0;
     this.beatCount = 0;
     this.lastBeatTs = 0;
 
-    // Medición de intensidad para detectar drops / partes muy HARD
     this.shortEnergy = 0;
     this.longEnergy = 0.28;
     this.hardIntensity = 0;
@@ -46,7 +45,7 @@ export class TechnoRavePlayer {
           const source = this.ctx.createMediaElementSource(this.audio);
           this.analyser = this.ctx.createAnalyser();
           this.analyser.fftSize = 256;
-          this.analyser.smoothingTimeConstant = 0.68;
+          this.analyser.smoothingTimeConstant = 0.58;
           source.connect(this.analyser);
           this.analyser.connect(this.ctx.destination);
           this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
@@ -77,6 +76,8 @@ export class TechnoRavePlayer {
         this.hardIntensity = 0;
         this.shortEnergy = 0;
         this.longEnergy = 0.28;
+        this.bassAvg = 0.30;
+        this.lastBeatTs = 0;
       }
       if (this.audio) {
         this.audio.volume = this.volume;
@@ -102,55 +103,55 @@ export class TechnoRavePlayer {
     }
   }
 
-  /**
-   * Devuelve energía reactiva { bass, mid, high, beat, beatCount, hard } a 60 FPS.
-   */
   sample(elapsedSec = 0) {
     const now = performance.now();
 
     if (this.analyser && this.freqData && this.audio && !this.audio.paused) {
       this.analyser.getByteFrequencyData(this.freqData);
 
-      // Sub-graves y bombo (bins 0..7)
-      let bassSum = 0;
-      for (let i = 0; i < 8; i++) bassSum += this.freqData[i];
-      // Medios / sintetizador / snare (bins 8..34)
+      // Sub-graves del bombo (bins 0..5)
+      let subSum = 0;
+      for (let i = 0; i < 6; i++) subSum += this.freqData[i];
+      // Medios / sintetizador / snare (bins 6..32)
       let midSum = 0;
-      for (let i = 8; i < 34; i++) midSum += this.freqData[i];
-      // Agudos / hi-hats / rave synth lead (bins 34..76)
+      for (let i = 6; i < 32; i++) midSum += this.freqData[i];
+      // Agudos / hi-hats (bins 32..76)
       let highSum = 0;
-      for (let i = 34; i < 76; i++) highSum += this.freqData[i];
+      for (let i = 32; i < 76; i++) highSum += this.freqData[i];
 
-      const bass = Math.min(1, bassSum / (8 * 225));
-      const mid = Math.min(1, midSum / (26 * 195));
-      const high = Math.min(1, highSum / (42 * 165));
+      const bass = Math.min(1, subSum / (6 * 220));
+      const mid = Math.min(1, midSum / (26 * 190));
+      const high = Math.min(1, highSum / (44 * 160));
 
-      // Detección precisa de golpe de bombo (kick) con enfriamiento mínimo 220ms (~270 BPM max)
-      const bassDelta = bass - this.prevBass;
-      this.prevBass = bass * 0.62 + this.prevBass * 0.38;
-      if (bassDelta > 0.11 && bass > 0.44 && now - this.lastBeatTs > 220) {
+      // Detector adaptativo de bombo (funciona perfecto incluso en tecno muy comprimido!)
+      const sinceLast = now - this.lastBeatTs;
+      const isSpike = bass > this.bassAvg * 1.06 && bass > 0.26 && sinceLast > 290;
+      const isRhythmPulse = bass > 0.24 && sinceLast > 445; // asegura salto en cada 1/4 de compás (~135 BPM)
+
+      this.bassAvg = this.bassAvg * 0.88 + bass * 0.12;
+
+      if (isSpike || isRhythmPulse) {
         this.beatHold = 1.0;
         this.beatCount += 1;
         this.lastBeatTs = now;
       } else {
-        this.beatHold = Math.max(0, this.beatHold - 0.085);
+        this.beatHold = Math.max(0, this.beatHold - 0.09);
       }
 
-      // Energía combinada para distinguir groove normal vs DROP / parte muy HARD
-      const instantEnergy = bass * 0.56 + mid * 0.30 + high * 0.14;
-      this.shortEnergy = this.shortEnergy * 0.84 + instantEnergy * 0.16;
-      this.longEnergy = this.longEnergy * 0.992 + instantEnergy * 0.008;
+      // Clasificación dinámica: Groove normal vs Parte MUY HARD / DROP
+      const instantEnergy = bass * 0.58 + mid * 0.28 + high * 0.14;
+      this.shortEnergy = this.shortEnergy * 0.82 + instantEnergy * 0.18;
+      this.longEnergy = this.longEnergy * 0.990 + instantEnergy * 0.010;
 
       const isHardNow =
-        (this.shortEnergy > 0.52 && bass > 0.58) ||
-        (this.shortEnergy > this.longEnergy * 1.16 && bass > 0.52);
+        (this.shortEnergy > 0.48 && bass > 0.54) ||
+        (this.shortEnergy > this.longEnergy * 1.12 && bass > 0.46);
 
       const targetHard = isHardNow
-        ? Math.min(1, 0.55 + Math.max(0, this.shortEnergy - 0.48) * 1.4)
-        : Math.max(0, (this.shortEnergy - 0.36) * 0.8);
+        ? Math.min(1, 0.65 + Math.max(0, this.shortEnergy - 0.45) * 1.45)
+        : Math.max(0, (this.shortEnergy - 0.34) * 0.85);
 
-      // Subida rápida al entrar el drop, bajada suave al calmarse
-      const lerpRate = targetHard > this.hardIntensity ? 0.16 : 0.045;
+      const lerpRate = targetHard > this.hardIntensity ? 0.18 : 0.05;
       this.hardIntensity += (targetHard - this.hardIntensity) * lerpRate;
 
       return {
@@ -163,7 +164,7 @@ export class TechnoRavePlayer {
       };
     }
 
-    // Fallback rítmico 138 BPM con ciclos de 16 tiempos normal -> 16 tiempos HARD
+    // Fallback rítmico 138 BPM
     const beatFloat = elapsedSec * (138 / 60);
     const beatIdx = Math.floor(beatFloat);
     const bpmPhase = beatFloat - beatIdx;
@@ -171,12 +172,12 @@ export class TechnoRavePlayer {
       this.lastFallbackBeatIdx = beatIdx;
       this.beatCount = beatIdx;
     }
-    const kick = Math.pow(Math.max(0, 1 - bpmPhase * 3.6), 2.1);
+    const kick = Math.pow(Math.max(0, 1 - bpmPhase * 3.4), 2.0);
     const hihat = Math.pow(Math.max(0, 1 - (((beatFloat * 2) % 1) * 4.5)), 2.4);
-    const hardPhase = (beatIdx % 32) >= 16 ? 0.85 : 0.15;
+    const hardPhase = (beatIdx % 24) >= 12 ? 0.88 : 0.22;
     return {
-      bass: 0.24 + kick * (0.58 + hardPhase * 0.18),
-      mid: 0.22 + hihat * (0.45 + hardPhase * 0.2),
+      bass: 0.28 + kick * (0.56 + hardPhase * 0.16),
+      mid: 0.24 + hihat * (0.45 + hardPhase * 0.2),
       high: hihat * 0.65,
       beat: kick,
       beatCount: this.beatCount,

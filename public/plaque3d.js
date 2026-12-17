@@ -782,13 +782,13 @@ export class BlenderPlaqueEngine {
   // =========================================================================
   initRaveRig() {
     this.technoMode = false;
-    this.raveEnergy = { bass: 0, mid: 0, high: 0, beat: 0, beatCount: 0, hard: 0 };
+    this.raveEnergy = { bass: 0, mid: 0, high: 0, beat: 0, snare: 0, beatCount: 0, hard: 0, crazy: 0 };
     this.raveBurstCooldown = 0;
     this.raveDanceDir = 1;
     this.raveJumpVel = 0;
     this.raveJumpY = 0;
-    this.raveSpinAngle = 0;
-    this.raveSpinVel = 0;
+    this.raveMoveIndex = 0;
+    this.raveTrick = { active: false, type: 'whip', dir: 1, elapsed: 0, duration: 0.55 };
     this.lastRaveBeatCount = -1;
 
     this.raveGroup = new THREE.Group();
@@ -926,8 +926,8 @@ export class BlenderPlaqueEngine {
       if (this.fillLight) this.fillLight.intensity = 0.54;
       this.raveJumpY = 0;
       this.raveJumpVel = 0;
-      this.raveSpinAngle = 0;
-      this.raveSpinVel = 0;
+      this.raveMoveIndex = 0;
+      this.raveTrick.active = false;
       // Restaurar intensidad normal del fondo y humo
       if (this.currentRenderState?.config) {
         const cfg = this.currentRenderState.config;
@@ -3784,10 +3784,11 @@ export class BlenderPlaqueEngine {
       }
     }
 
-    // MODO TECNO / RAVE: FONDO OSCURO DE CLUB + HALO AL BEAT + SALTOS REALES CENTRADOS DE FRENTE (SIN QUEDAR DE COSTADO!)
+    // MODO TECNO / RAVE COREOGRAFÍA DINÁMICA DE 6 MOVIMIENTOS (NUNCA ABURRIDO, LOCURA EN LOS DROPS!)
     let raveScaleX = 1.0;
     let raveScaleY = 1.0;
     let raveScaleZ = 1.0;
+    let ravePosX = 0;
     let ravePosY = 0;
     let raveRotX = 0;
     let raveRotY = 0;
@@ -3795,136 +3796,227 @@ export class BlenderPlaqueEngine {
     if (this.technoMode && this.raveGroup) {
       const bass = Math.max(0, Math.min(1, Number(this.raveEnergy?.bass || 0)));
       const mid = Math.max(0, Math.min(1, Number(this.raveEnergy?.mid || 0)));
+      const high = Math.max(0, Math.min(1, Number(this.raveEnergy?.high || 0)));
       const beat = Math.max(0, Math.min(1, Number(this.raveEnergy?.beat || 0)));
+      const snare = Math.max(0, Math.min(1, Number(this.raveEnergy?.snare || 0)));
       const hard = Math.max(0, Math.min(1, Number(this.raveEnergy?.hard || 0)));
+      const crazy = Math.max(0, Math.min(1, Number(this.raveEnergy?.crazy || 0)));
       const beatCount = Number(this.raveEnergy?.beatCount || 0);
       const tRave = this.t;
 
-      // En cada golpe de bombo real -> SALTO VERTICAL ENERGÉTICO! (sin inclinarlo de costado!)
+      // Cambiar de estilo de baile automáticamente cada 4 beats en partes locas/hard (o cada 8 en normal) -> 0 monotonía!
       if (beatCount !== this.lastRaveBeatCount) {
         this.lastRaveBeatCount = beatCount;
-        if (hard >= 0.42) {
-          // ¡PARTE HARD / DROP! Salto alto tecno bien marcado + cada 8 golpes en drop hace un giro 360° épico que aterriza de frente!
-          this.raveJumpVel = 4.4 + hard * 2.4;
-          if (beatCount > 0 && beatCount % 8 === 0 && !this.entrance.active && !this.mvpTransition.active) {
-            this.raveSpinVel = Math.PI * 2 * 1.45;
+        const switchEvery = crazy >= 0.45 ? 4 : 8;
+        if (beatCount % switchEvery === 0) {
+          if (crazy >= 0.50) {
+            // Elegir entre los 5 movimientos locos (1..5) sin repetir el anterior!
+            const crazyMoves = [1, 2, 3, 4, 5].filter((m) => m !== this.raveMoveIndex);
+            this.raveMoveIndex = crazyMoves[Math.floor(Math.random() * crazyMoves.length)];
+          } else if (hard >= 0.38) {
+            const hardMoves = [1, 2, 4, 3].filter((m) => m !== this.raveMoveIndex);
+            this.raveMoveIndex = hardMoves[beatCount % hardMoves.length];
+          } else {
+            // En partes suaves alternar entre bounce normal (0) y péndulo suave (4)
+            this.raveMoveIndex = (beatCount / switchEvery) % 2 === 0 ? 0 : 4;
+          }
+        }
+
+        // Impulso del salto según la intensidad y el movimiento activo
+        const canTrick = !this.entrance.active && !this.mvpTransition.active;
+        if (crazy >= 0.50 || hard >= 0.42) {
+          this.raveJumpVel = 4.6 + Math.max(hard, crazy) * 2.4;
+          // Disparar trucos acrobáticos limpios (siempre aterrizan en 0° mirando al frente!)
+          if (canTrick && !this.raveTrick.active) {
+            if (this.raveMoveIndex === 2 && beatCount % 2 === 0) {
+              // Whip-Spin 360° alternando izquierda y derecha!
+              this.raveTrick = { active: true, type: 'whip', dir: beatCount % 4 === 0 ? 1 : -1, elapsed: 0, duration: 0.42 };
+            } else if (this.raveMoveIndex === 5 && beatCount % 4 === 0) {
+              // Hyper Tornado Combo Flip (360° Y + backflip suave X) + explosión de partículas!
+              this.raveTrick = { active: true, type: 'tornado', dir: beatCount % 8 === 0 ? 1 : -1, elapsed: 0, duration: 0.62 };
+              this.triggerRaveDropBurst();
+            } else if (this.raveMoveIndex === 1 && beatCount % 4 === 0) {
+              // Double-kick headbang flip rápido en X!
+              this.raveTrick = { active: true, type: 'headbang', dir: 1, elapsed: 0, duration: 0.36 };
+            }
           }
         } else {
-          // Rave normal: salto/rebote rítmico visible en cada bombo
-          this.raveJumpVel = 2.75 + bass * 1.35;
+          this.raveJumpVel = 2.8 + bass * 1.4;
         }
       }
 
-      // Física de salto elástico rápido sincronizado al BPM (sube fuerte y cae seco justo antes del siguiente bombo)
-      this.raveJumpVel -= (16.5 + hard * 8.5) * realDt;
+      // Física de salto elástico rápido sincronizado al BPM
+      this.raveJumpVel -= (17.5 + Math.max(hard, crazy) * 9.5) * realDt;
       this.raveJumpY += this.raveJumpVel * realDt;
       if (this.raveJumpY < 0) {
         this.raveJumpY = 0;
         this.raveJumpVel = 0;
       }
 
-      // Giro 360° limpio de drop (siempre termina exacto en 0° mirando al frente!)
-      if (this.raveSpinVel > 0.01) {
-        this.raveSpinAngle += this.raveSpinVel * realDt;
-        if (this.raveSpinAngle >= Math.PI * 2) {
-          this.raveSpinAngle = 0;
-          this.raveSpinVel = 0;
+      // Actualizar truco acrobático activo (easing exponencial súper snappy que SIEMPRE termina en 0° de frente!)
+      let trickRotX = 0;
+      let trickRotY = 0;
+      let trickRotZ = 0;
+      let trickScale = 0;
+      if (this.raveTrick.active) {
+        this.raveTrick.elapsed += realDt;
+        const p = Math.min(1, this.raveTrick.elapsed / this.raveTrick.duration);
+        const easeOut = 1 - Math.pow(1 - p, 3);
+        if (this.raveTrick.type === 'whip') {
+          trickRotY = easeOut * Math.PI * 2 * this.raveTrick.dir;
+          trickRotZ = Math.sin(p * Math.PI) * 0.14 * this.raveTrick.dir;
+          trickScale = Math.sin(p * Math.PI) * 0.06;
+        } else if (this.raveTrick.type === 'tornado') {
+          trickRotY = easeOut * Math.PI * 2 * this.raveTrick.dir;
+          trickRotX = Math.sin(p * Math.PI) * 0.55;
+          trickRotZ = Math.sin(p * Math.PI * 2) * 0.18 * this.raveTrick.dir;
+          trickScale = Math.sin(p * Math.PI) * 0.09;
+        } else if (this.raveTrick.type === 'headbang') {
+          trickRotX = -Math.sin(p * Math.PI) * 0.38;
+          trickScale = Math.sin(p * Math.PI) * 0.07;
         }
+        if (p >= 1) this.raveTrick.active = false;
       }
 
       const targetDir = beatCount % 2 === 0 ? 1 : -1;
-      this.raveDanceDir += (targetDir - this.raveDanceDir) * Math.min(1, realDt * 12.0);
+      this.raveDanceDir += (targetDir - this.raveDanceDir) * Math.min(1, realDt * 15.0);
 
-      const hueA = (tRave * (0.24 + hard * 0.30)) % 1.0;
-      const hueB = (hueA + 0.44) % 1.0;
+      // Paleta neón rave (se acelera y cicla mucho más rápido en partes CRAZY!)
+      const hueA = (tRave * (0.26 + hard * 0.32 + crazy * 0.45)) % 1.0;
+      const hueB = (hueA + 0.42 + crazy * 0.12) % 1.0;
       const colA = new THREE.Color().setHSL(hueA, 1.0, 0.54);
       const colB = new THREE.Color().setHSL(hueB, 1.0, 0.54);
 
       this.raveLightL.color.copy(colA);
-      this.raveLightL.intensity = 3.2 + bass * 7.2 + beat * (4.5 + hard * 3.8);
-      this.raveLightL.position.x = -4.2 + Math.sin(tRave * (3.6 + hard * 3.0)) * 2.0;
-      this.raveLightL.position.y = 2.4 + Math.cos(tRave * (2.8 + hard * 2.5)) * 1.8;
+      this.raveLightL.intensity = 3.2 + bass * 7.2 + beat * (4.5 + hard * 3.5) + snare * crazy * 4.0;
+      this.raveLightL.position.x = -4.2 + Math.sin(tRave * (4.0 + crazy * 5.0)) * 2.2;
+      this.raveLightL.position.y = 2.4 + Math.cos(tRave * (3.2 + crazy * 4.2)) * 2.0;
 
       this.raveLightR.color.copy(colB);
-      this.raveLightR.intensity = 3.2 + mid * 6.8 + beat * (4.2 + hard * 3.6);
-      this.raveLightR.position.x = 4.2 + Math.cos(tRave * (3.4 + hard * 3.0)) * 2.0;
-      this.raveLightR.position.y = -2.0 + Math.sin(tRave * (3.1 + hard * 2.5)) * 1.8;
+      this.raveLightR.intensity = 3.2 + mid * 6.8 + beat * (4.2 + hard * 3.5) + snare * crazy * 4.0;
+      this.raveLightR.position.x = 4.2 + Math.cos(tRave * (3.8 + crazy * 5.0)) * 2.2;
+      this.raveLightR.position.y = -2.0 + Math.sin(tRave * (3.4 + crazy * 4.2)) * 2.0;
 
-      const strobeGate = Math.sin(tRave * (30.0 + hard * 24.0)) > 0.30 ? 1.0 : 0.0;
-      this.raveStrobeLight.intensity = beat > 0.50 ? ((3.2 + hard * 3.0) * beat * (0.35 + 0.65 * strobeGate)) : 0.2;
-      this.raveStrobeLight.color.copy(beat > 0.78 ? new THREE.Color('#e0f2fe') : colA);
+      const strobeFreq = 30.0 + hard * 22.0 + crazy * 26.0;
+      const strobeGate = Math.sin(tRave * strobeFreq) > (0.30 - crazy * 0.15) ? 1.0 : 0.0;
+      this.raveStrobeLight.intensity = (beat > 0.48 || (crazy > 0.5 && snare > 0.55))
+        ? ((3.4 + crazy * 3.6) * Math.max(beat, snare) * (0.30 + 0.70 * strobeGate))
+        : 0.18;
+      this.raveStrobeLight.color.copy(strobeGate > 0.5 && crazy > 0.6 ? new THREE.Color('#ffffff') : colA);
 
       for (let i = 0; i < this.raveLaserBeams.length; i++) {
         const b = this.raveLaserBeams[i];
         const cfg = b.userData;
-        const speedBoost = 1.0 + hard * 1.25;
-        const sweep = Math.sin(tRave * cfg.speed * speedBoost + cfg.phase) * (cfg.amp * (1 + hard * 0.35))
-          + Math.sin(tRave * 7.5 + i) * beat * (0.18 + hard * 0.25);
+        const speedBoost = 1.0 + hard * 1.1 + crazy * 1.4;
+        // En modo loco los láseres hacen cruces chaser tipo festival rave!
+        const chaserSnap = crazy > 0.5 ? Math.sin(tRave * 14.0 + i * 1.3) * 0.22 * crazy : 0;
+        const sweep = Math.sin(tRave * cfg.speed * speedBoost + cfg.phase) * (cfg.amp * (1 + hard * 0.38))
+          + Math.sin(tRave * 8.2 + i) * beat * (0.18 + crazy * 0.28)
+          + chaserSnap;
         b.rotation.z = cfg.baseAngle + sweep;
-        b.scale.x = 0.74 + bass * 1.05 + hard * 0.48;
-        b.material.uniforms.uTime.value = tRave;
-        b.material.uniforms.uOpacity.value = 0.42 + bass * 0.46 + beat * (0.32 + hard * 0.22);
+        b.scale.x = 0.74 + bass * 1.0 + crazy * 0.62;
+        b.material.uniforms.uTime.value = tRave * (1 + crazy * 0.9);
+        const chaserBlink = crazy > 0.6 ? (0.55 + 0.45 * Math.sin(tRave * 24.0 + i * 2.1)) : 1.0;
+        b.material.uniforms.uOpacity.value = (0.42 + bass * 0.45 + Math.max(beat, snare) * (0.34 + crazy * 0.22)) * chaserBlink;
         b.material.uniforms.uColor.value.copy(i % 2 === 0 ? colA : colB);
       }
 
-      // HALO / ARO SIGUIENDO EL RITMO DE LA CANCIÓN CON CONTRASTE SOBRE FONDO OSCURO RAVE
-      this.raveRingUniforms.uTime.value = tRave * (1.0 + hard * 1.0);
-      this.raveRingUniforms.uBass.value = bass;
-      this.raveRingUniforms.uBeat.value = beat;
+      // HALO / ARO SIGUIENDO EL RITMO (acelera y palpita salvaje en drops!)
+      this.raveRingUniforms.uTime.value = tRave * (1.0 + hard * 1.0 + crazy * 1.2);
+      this.raveRingUniforms.uBass.value = Math.min(1, bass + snare * 0.25);
+      this.raveRingUniforms.uBeat.value = Math.max(beat, snare * crazy * 0.85);
       this.raveRingUniforms.uColorA.value.copy(colA);
       this.raveRingUniforms.uColorB.value.copy(colB);
       if (this.raveRingMesh) {
-        const haloScale = 0.78 + bass * 0.30 + beat * (0.28 + hard * 0.18);
+        const haloScale = 0.78 + bass * 0.28 + beat * (0.28 + crazy * 0.22);
         this.raveRingMesh.scale.setScalar(haloScale);
-        this.raveRingMesh.rotation.z += realDt * (0.75 + bass * 1.4 + hard * 2.8);
+        this.raveRingMesh.rotation.z += realDt * (0.85 + bass * 1.5 + hard * 2.5 + crazy * 3.8) * (this.raveMoveIndex === 3 ? -1 : 1);
       }
 
-      // Animar también los detalles internos de la Placa (brillo holo) y de la Cápsula (aro + alas al beat!)
+      // Animación interna de Placas y Cápsulas al beat + snare
       if (this.activeHoloMat) {
-        this.activeHoloMat.uniforms.uStrength.value = Math.min(0.65, 0.28 + bass * 0.24 + beat * 0.20);
+        this.activeHoloMat.uniforms.uStrength.value = Math.min(0.72, 0.28 + bass * 0.24 + Math.max(beat, snare) * 0.26);
       }
       if (this.activeCollection === 'capsules' && this.activeCapsuleEntry?.partsMap) {
         const pm = this.activeCapsuleEntry.partsMap;
         if (pm.Part_Ring) {
-          pm.Part_Ring.rotation.z += realDt * (1.8 + bass * 3.6 + hard * 5.0);
-          const rPulse = 1.0 + beat * (0.045 + hard * 0.06);
+          pm.Part_Ring.rotation.z += realDt * (2.0 + bass * 3.8 + crazy * 6.5);
+          const rPulse = 1.0 + Math.max(beat, snare) * (0.045 + crazy * 0.065);
           pm.Part_Ring.scale.set(rPulse, rPulse, 1.0);
         }
-        // Alas aleteando hacia afuera en cada golpe de bombo (nunca chocan con la carta!)
-        const wingKick = beat * (0.14 + hard * 0.18);
+        const wingKick = Math.max(beat, snare * 0.85) * (0.15 + hard * 0.16 + crazy * 0.14);
         if (pm.Part_Wing_L) pm.Part_Wing_L.rotation.y = Math.max(0.05, wingKick);
         if (pm.Part_Wing_R) pm.Part_Wing_R.rotation.y = -Math.max(0.05, wingKick);
       }
 
-      // Fondo RAVE MUY OSCURO (negro club profundo con destello mínimo en el drop -> máximo contraste!)
+      // Fondo RAVE MUY OSCURO (destella neón con los drops y cajas!)
       this.scene.background.setRGB(
-        0.005 + colB.r * (0.012 + beat * (0.025 + hard * 0.03)),
-        0.005 + colA.g * (0.010 + bass * (0.018 + hard * 0.02)),
-        0.016 + colA.b * (0.020 + beat * (0.032 + hard * 0.03))
+        0.005 + colB.r * (0.010 + beat * (0.025 + crazy * 0.04)),
+        0.005 + colA.g * (0.008 + bass * (0.016 + crazy * 0.03)),
+        0.015 + colA.b * (0.018 + Math.max(beat, snare) * (0.032 + crazy * 0.04))
       );
 
-      // SALTO Y BAILE CENTRADO DE FRENTE jugando justo al límite de la pantalla grande (-0.16 a +0.26 sin cortarse!)
-      const hardBlend = Math.max(0, Math.min(1, (hard - 0.30) / 0.42));
-      ravePosY = Math.min(0.42, this.raveJumpY * (0.58 + hardBlend * 0.26)) - 0.16;
-      // Squash & stretch elástico real en el salto
-      const pulse = bass * (0.04 + hardBlend * 0.035) + beat * (0.032 + hardBlend * 0.045);
-      const airStretch = Math.min(0.065, this.raveJumpY * 0.085);
+      // =========================================================================
+      // APLICAR EL MOVIMIENTO ACTIVO (0..5) SIEMPRE CENTRADO Y DENTRO DE PANTALLA!
+      // =========================================================================
+      const hardBlend = Math.max(0, Math.min(1, (Math.max(hard, crazy) - 0.28) / 0.45));
+      const baseJump = Math.min(0.42, this.raveJumpY * (0.58 + hardBlend * 0.26)) - 0.16;
+      const doubleBounce = Math.abs(Math.sin(tRave * 14.5)) * (0.14 * crazy);
+
+      if (this.raveMoveIndex === 0) {
+        // 0: PUMP BOUNCE clásico al beat
+        ravePosY = baseJump;
+        raveRotX = -beat * 0.10;
+        raveRotZ = this.raveDanceDir * beat * 0.04;
+      } else if (this.raveMoveIndex === 1) {
+        // 1: DOUBLE-TIME HEADBANG (cabezazo agresivo + doble rebote rápido!)
+        ravePosY = Math.min(0.28, baseJump + doubleBounce);
+        raveRotX = -beat * 0.22 + snare * 0.14;
+        raveRotZ = Math.sin(tRave * 16.0) * 0.06 * (0.4 + crazy * 0.6);
+      } else if (this.raveMoveIndex === 2) {
+        // 2: TECHNO WHIP-SPIN (salto + giro relámpago 360° que frena de frente!)
+        ravePosY = baseJump;
+        raveRotX = -beat * 0.12;
+        raveRotZ = this.raveDanceDir * beat * 0.07;
+      } else if (this.raveMoveIndex === 3) {
+        // 3: BASS QUAKE / GLITCH RAVE (vibración loca de bajos + cortes rápidos ±10° con la caja!)
+        const quake = (0.35 + crazy * 0.65) * Math.max(beat, snare, high);
+        ravePosX = Math.sin(tRave * 42.0) * 0.11 * quake;
+        ravePosY = baseJump + Math.cos(tRave * 36.0) * 0.08 * quake;
+        raveRotZ = this.raveDanceDir * (0.08 + snare * 0.11) * (0.5 + crazy * 0.5);
+        raveRotX = -beat * 0.14 + Math.sin(tRave * 28.0) * 0.06 * quake;
+      } else if (this.raveMoveIndex === 4) {
+        // 4: PENDULUM JUMP-SWING (salto festivo en arco U + inclinación alegre alternada!)
+        ravePosX = Math.sin(tRave * (5.2 + hard * 2.8)) * 0.16;
+        ravePosY = Math.min(0.28, baseJump + Math.abs(Math.cos(tRave * (5.2 + hard * 2.8))) * 0.10);
+        raveRotZ = -Math.sin(tRave * (5.2 + hard * 2.8)) * (0.11 + crazy * 0.05);
+        raveRotX = -beat * 0.11;
+      } else {
+        // 5: HYPER TORNADO FLIP (máxima locura: salto alto + combo flip 360° + cabezazo!)
+        ravePosY = Math.min(0.28, baseJump + doubleBounce * 0.7);
+        raveRotX = -beat * 0.18;
+        raveRotZ = this.raveDanceDir * (beat * 0.09 + snare * 0.07);
+      }
+
+      // Sumar el truco acrobático limpio (whip 360°, tornado flip o headbang)
+      raveRotX += trickRotX;
+      raveRotY += trickRotY;
+      raveRotZ += trickRotZ;
+
+      // Squash & stretch elástico real en el salto + golpe de caja
+      const pulse = bass * (0.04 + hardBlend * 0.035) + Math.max(beat, snare * 0.7) * (0.035 + hardBlend * 0.045) + trickScale;
+      const airStretch = Math.min(0.07, this.raveJumpY * 0.09);
       raveScaleX = 1.0 + pulse - airStretch * 0.35;
       raveScaleY = 1.0 + pulse + airStretch;
       raveScaleZ = 1.0 + pulse;
 
-      // Micro-cabezazo frontal al bombo + inclinación mínima (max ~3.5° solo en el golpe, nunca torcido!)
-      raveRotX = -beat * (0.075 + hardBlend * 0.11);
-      raveRotY = this.raveSpinAngle;
-      raveRotZ = this.raveDanceDir * beat * (0.03 + hardBlend * 0.045);
-
-      const fovScale = this.fullscreenPure ? 0.40 : 0.90;
-      camFovOffset -= beat * (1.1 + hardBlend * 1.4) * fovScale;
-      this.bloomImpulse = Math.max(this.bloomImpulse, 0.05 + beat * (0.09 + hardBlend * 0.09));
+      const fovScale = this.fullscreenPure ? 0.42 : 0.95;
+      camFovOffset -= (beat * (1.2 + hardBlend * 1.4) + snare * crazy * 0.9) * fovScale;
+      this.bloomImpulse = Math.max(this.bloomImpulse, 0.05 + Math.max(beat, snare * 0.8) * (0.09 + crazy * 0.10));
 
       this.raveBurstCooldown = Math.max(0, this.raveBurstCooldown - realDt);
-      if (beat > (0.82 - hardBlend * 0.14) && this.raveBurstCooldown <= 0) {
-        this.raveBurstCooldown = hardBlend > 0.45 ? 1.0 : 1.9;
+      if ((beat > (0.80 - crazy * 0.16) || (crazy > 0.65 && snare > 0.82)) && this.raveBurstCooldown <= 0) {
+        this.raveBurstCooldown = crazy > 0.55 ? 0.75 : 1.7;
         this.triggerRaveDropBurst();
       }
     }
@@ -3959,14 +4051,14 @@ export class BlenderPlaqueEngine {
     this.backFlipAngle += (targetBackFlip - this.backFlipAngle) * Math.min(1, realDt * 5.2);
 
     const baseS = Number(this.currentRenderState?.config?.plaqueScale ?? 1.0);
-    // En Modo Tecno, anular el vaivén horizontal lento (`currentRy` idle) para que SIEMPRE mire de frente mientras salta!
-    const idleRyFactor = this.technoMode && !this.pointerActive ? 0.18 : 1.0;
+    // En Modo Tecno, anular el vaivén horizontal lento (`currentRy` idle) para que SIEMPRE mire de frente entre movimientos!
+    const idleRyFactor = this.technoMode && !this.pointerActive ? 0.15 : 1.0;
     this.plaquePivot.rotation.set(
       this.currentRx + extraRotX + raveRotX,
       this.currentRy * idleRyFactor + extraRotY + raveRotY + this.backFlipAngle,
       extraRotZ + raveRotZ
     );
-    this.plaquePivot.position.set(extraPosX, -0.06 + floatY + extraPosY + ravePosY, extraPosZ);
+    this.plaquePivot.position.set(extraPosX + ravePosX, -0.06 + floatY + extraPosY + ravePosY, extraPosZ);
     this.plaquePivot.scale.set(
       baseS * extraScale * raveScaleX,
       baseS * extraScale * raveScaleY,

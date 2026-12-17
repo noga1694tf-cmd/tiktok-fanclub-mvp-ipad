@@ -44,6 +44,7 @@
 
     <div class="hud-right">
       <button id="btn-hud-power" class="hud-btn" title="Encender / Apagar">⚡ Encender</button>
+      <button id="btn-hud-voice" class="hud-btn" title="Activar control por voz (Lays)">🎙️ Lays</button>
       <button id="btn-hud-collection" class="hud-btn" title="Cambiar colección 3D (Placas / Cápsulas)">🛡 Placas</button>
       <button id="btn-hud-test50" class="hud-btn" title="Probar Subida a Nivel 50">✦ Nv.50</button>
       <button id="btn-hud-fullscreen" class="hud-btn" title="Pantalla completa sin textos ni botones">⛶</button>
@@ -59,6 +60,9 @@
 
   <!-- Aviso breve (2.4s) al entrar en pantalla completa pura -->
   <div id="fs-exit-hint" class="fs-exit-hint" hidden>Doble toque o tecla ESC para salir de pantalla completa</div>
+
+  <!-- Aviso flotante breve cuando el asistente por voz "Lays" escucha un comando -->
+  <div id="voice-toast" class="voice-toast" hidden>🎙️ Lays: Escuchando…</div>
 
   <!-- Encabezado y pie cinematográficos sobre el lienzo 3D -->
   <div id="stage-overlay" class="stage-overlay">
@@ -122,6 +126,7 @@
       <button class="tab-btn active" data-tab="power">⚡ LIVE</button>
       <button class="tab-btn" data-tab="style">🎨 3D</button>
       <button class="tab-btn" data-tab="mvps">🏆 MVPs</button>
+      <button class="tab-btn" data-tab="rankings">⚔️ Tops</button>
       <button class="tab-btn" data-tab="cloud">☁️ Nube</button>
       <button class="tab-btn" data-tab="test">🚀 Probar</button>
     </nav>
@@ -390,6 +395,131 @@
           <h3>Eliminados / Excluidos</h3>
           <p class="small-note">Estas personas fueron quitadas por la streamer y <strong>no volverán a entrar solas</strong> aunque aparezcan en LIVE (puedes restaurarlas aquí si quieres).</p>
           <div id="excluded-list" class="mvp-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3.5: EN VIVO — BATALLAS TOP 3, DONADORES, TAP TAP, CHAT, SUPER FANS Y VOZ "LAYS" -->
+      <section class="tab-panel" data-panel="rankings">
+        <div class="box box-voice">
+          <h3>🎙️ Asistente por Voz ("Lays")</h3>
+          <p class="small-note">Controla los rankings con tu voz como Alexa. Di <strong>"Lays, top donador"</strong>, <strong>"Lays, top tap tap"</strong> o <strong>"Lays, top chat"</strong>. También funciona desde <code>/control</code> en tu PC o celular.</p>
+
+          <button id="btn-voice-toggle" class="btn btn-primary">🎙️ Activar micrófono ("Lays")</button>
+          <div id="voice-status-pill" class="tier-preview-pill">🎙️ Voz desactivada · Pulsa arriba para activar</div>
+          <div id="voice-last-heard" class="small-note" style="min-height:16px; color:#bae6fd;"></div>
+
+          <div class="btn-row">
+            <div style="flex:1;">
+              <label class="field-label" for="cfg-voice-wake">Palabra clave</label>
+              <input id="cfg-voice-wake" class="input" type="text" value="lays" placeholder="lays" autocomplete="off" />
+            </div>
+            <div style="flex:1;">
+              <label class="field-label" for="cfg-voice-count">Por defecto mostrar</label>
+              <select id="cfg-voice-count" class="input">
+                <option value="3">Top 3 (3 ➔ 2 ➔ 1)</option>
+                <option value="1">Solo Top #1</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="toggle">
+            <span>Mostrar aviso flotante cuando "Lays" responde</span>
+            <input id="cfg-voice-hud" type="checkbox" checked />
+          </label>
+
+          <details class="collapse-box">
+            <summary>🗣️ Comandos que entiende "Lays"</summary>
+            <ul class="voice-cmd-list">
+              <li><code>"Lays, top donador"</code> / <code>"Lays, top 1 donador"</code></li>
+              <li><code>"Lays, top tap tap"</code> / <code>"Lays, top likes"</code></li>
+              <li><code>"Lays, top chat"</code> / <code>"Lays, más activo"</code></li>
+              <li><code>"Lays, batalla"</code> / <code>"Lays, top batalla"</code></li>
+              <li><code>"Lays, club"</code> / <code>"Lays, volver"</code> / <code>"Lays, desactivar"</code></li>
+              <li><code>"Lays, prueba batalla"</code> (modo demo por voz)</li>
+            </ul>
+          </details>
+        </div>
+
+        <div class="box">
+          <h3>⚔️ Batalla PK (Top 3 Automático: 3 ➔ 2 ➔ 1)</h3>
+          <p class="small-note">Al terminar cada batalla PK, aparecen automáticamente el <strong>#3 → #2 → #1 MVP de la batalla</strong> con animaciones cada vez más épicas hasta el Nivel 50 Holográfico.</p>
+          <label class="toggle">
+            <span>Disparar Top 3 automático al terminar batalla</span>
+            <input id="cfg-auto-battle" type="checkbox" checked />
+          </label>
+          <label class="field-label">Duración base por puesto <span id="val-live-dur">5.5s</span></label>
+          <input id="cfg-live-dur" type="range" min="3.5" max="10" step="0.5" value="5.5" />
+
+          <div id="battle-live-status" class="tier-preview-pill">⚔️ Sin batalla activa en este momento</div>
+          <div id="battle-top3-list" class="live-rank-mini"></div>
+          <div class="btn-row">
+            <button id="btn-live-battle" class="btn btn-primary btn-sm">🏆 Ver Última Batalla</button>
+            <button id="btn-sim-battle" class="btn btn-pink btn-sm">🎬 Probar 3➔2➔1</button>
+          </div>
+        </div>
+
+        <div class="box">
+          <h3>💎 Top Donadores · ❤️ Tap Tap · 💬 Chat</h3>
+          <p class="small-note">Actívalos cuando quieras con un botón o diciendo su comando a <strong>Lays</strong> (puedes ver Top 3 de 3➔1 o solo el #1).</p>
+
+          <div class="live-rank-card">
+            <div class="live-rank-head">
+              <strong>💎 Top Donadores del LIVE</strong>
+              <span id="live-total-coins" class="rank-pill">0 monedas</span>
+            </div>
+            <div id="live-donors-list" class="live-rank-mini"></div>
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm live-trig" data-cat="donors" data-count="3">Top 3</button>
+              <button class="btn btn-ghost btn-sm live-trig" data-cat="donors" data-count="1">#1</button>
+              <button class="btn btn-ghost btn-sm live-sim" data-cat="donors">🎬 Probar</button>
+            </div>
+          </div>
+
+          <div class="live-rank-card">
+            <div class="live-rank-head">
+              <strong>❤️ Top Tap Tap (Me gusta)</strong>
+              <span id="live-total-likes" class="rank-pill">0 taps</span>
+            </div>
+            <div id="live-taptap-list" class="live-rank-mini"></div>
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm live-trig" data-cat="taptap" data-count="3">Top 3</button>
+              <button class="btn btn-ghost btn-sm live-trig" data-cat="taptap" data-count="1">#1</button>
+              <button class="btn btn-ghost btn-sm live-sim" data-cat="taptap">🎬 Probar</button>
+            </div>
+          </div>
+
+          <div class="live-rank-card">
+            <div class="live-rank-head">
+              <strong>💬 Más Activo del Chat</strong>
+              <span id="live-total-msgs" class="rank-pill">0 msjs</span>
+            </div>
+            <div id="live-chat-list" class="live-rank-mini"></div>
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm live-trig" data-cat="chat" data-count="3">Top 3</button>
+              <button class="btn btn-ghost btn-sm live-trig" data-cat="chat" data-count="1">#1</button>
+              <button class="btn btn-ghost btn-sm live-sim" data-cat="chat">🎬 Probar</button>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-live-return-club" class="btn btn-ghost btn-sm">↩ Volver al Club</button>
+            <button id="btn-live-reset" class="btn btn-ghost btn-sm">🧹 Reiniciar LIVE</button>
+          </div>
+          <p id="live-rank-msg" class="form-msg"></p>
+        </div>
+
+        <div class="box">
+          <h3>⭐ Nuevos Suscriptores y Super Fans</h3>
+          <p class="small-note">Detecta automáticamente cuando alguien se suscribe (<code>SUB_NOTIFY</code>) o se une como <strong>Super Fan</strong> en tu LIVE e interrumpe con una placa 3D VIP.</p>
+          <label class="toggle">
+            <span>Alertas automáticas de Suscriptores / Super Fans</span>
+            <input id="cfg-sub-alerts" type="checkbox" checked />
+          </label>
+          <div id="recent-subs-list" class="live-rank-mini"></div>
+          <div class="btn-row">
+            <button id="btn-sim-superfan" class="btn btn-pink btn-sm">✦ Probar Super Fan</button>
+            <button id="btn-sim-sub" class="btn btn-primary btn-sm">★ Probar Suscriptor</button>
+          </div>
         </div>
       </section>
 

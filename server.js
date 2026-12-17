@@ -226,6 +226,209 @@ detector.on('levelUp', async (event) => {
   io.emit('history:update', appState.history.slice(0, 20));
 });
 
+async function resolveSafeLiveAvatar(user) {
+  const cleanHandle = sanitizeHandle(user?.username || '');
+  const rawUrl = String(user?.avatarUrl || '');
+  if (rawUrl.startsWith('/api/avatar')) return rawUrl;
+  if (rawUrl && rawUrl.startsWith('http')) {
+    if (cleanHandle) {
+      const cached = await cacheAvatarImage(cleanHandle, rawUrl);
+      if (cached) return cached;
+    }
+    return `/api/avatar-proxy?url=${encodeURIComponent(rawUrl)}`;
+  }
+  return '';
+}
+
+function formatMetricNumber(n) {
+  return Number(n || 0).toLocaleString('es-MX');
+}
+
+function buildShowcaseItems(category, rawList, count = 3) {
+  const take = Math.max(1, Math.min(3, Number(count) || 3));
+  const sliced = (rawList || []).slice(0, take).map((u, idx) => ({
+    ...u,
+    rank: idx + 1
+  }));
+  // Orden ascendente de suspenso: #3 -> #2 -> #1 (o solo #1 si count === 1)
+  const ordered = sliced.slice().reverse();
+
+  const metaByCat = {
+    battle: {
+      unit: 'PTS',
+      bannerFor: (r) => (r === 1 ? '👑 MVP #1 DE LA BATALLA 👑' : r === 2 ? '🥈 TOP #2 DE LA BATALLA' : '🥉 TOP #3 DE LA BATALLA'),
+      tierLabel: 'BATALLA PK · TOP MVP'
+    },
+    donors: {
+      unit: 'MONEDAS',
+      bannerFor: (r) => (r === 1 ? '💎 TOP #1 DONADOR DEL LIVE 💎' : r === 2 ? '💎 TOP #2 DONADOR DEL LIVE' : '💎 TOP #3 DONADOR DEL LIVE'),
+      tierLabel: 'TOP DONADORES DEL MOMENTO'
+    },
+    taptap: {
+      unit: 'TAPS',
+      bannerFor: (r) => (r === 1 ? '❤️ TOP #1 TAP TAP DEL LIVE ❤️' : r === 2 ? '❤️ TOP #2 TAP TAP DEL LIVE' : '❤️ TOP #3 TAP TAP DEL LIVE'),
+      tierLabel: 'RANKING TAP TAP EN VIVO'
+    },
+    chat: {
+      unit: 'MSJS',
+      bannerFor: (r) => (r === 1 ? '💬 TOP #1 MÁS ACTIVO DEL CHAT 💬' : r === 2 ? '💬 TOP #2 MÁS ACTIVO DEL CHAT' : '💬 TOP #3 MÁS ACTIVO DEL CHAT'),
+      tierLabel: 'MÁS ACTIVOS DEL CHAT'
+    }
+  };
+  const meta = metaByCat[category] || metaByCat.donors;
+
+  return ordered.map((u) => {
+    const rank = u.rank;
+    // Escalado progresivo de calidad 3D + animaciones más épicas del #3 al #1!
+    const visualLevel = rank === 1 ? 50 : rank === 2 ? 42 : 34;
+    return {
+      id: `${category}-${rank}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      category,
+      rank,
+      totalInSequence: ordered.length,
+      nickname: u.nickname || u.username || `TOP #${rank}`,
+      username: u.username || '',
+      avatarUrl: u.avatarUrl || '',
+      score: Number(u.score || 0),
+      level: visualLevel,
+      badgeText: `#${rank}`,
+      subtitle: `${formatMetricNumber(u.score)} ${meta.unit}`,
+      bannerText: meta.bannerFor(rank),
+      tierLabel: meta.tierLabel,
+      footerText: `${rank === 1 ? '👑 #1' : rank === 2 ? '🥈 #2' : '🥉 #3'}  ·  ${formatMetricNumber(u.score)} ${meta.unit}`
+    };
+  });
+}
+
+function getDemoRankingList(category) {
+  if (category === 'battle') {
+    return [
+      { nickname: 'VALERIA MOON', username: 'valeriamoon', score: 24800, avatarUrl: '' },
+      { nickname: 'MATEO REX', username: 'mateorex_live', score: 15300, avatarUrl: '' },
+      { nickname: 'SOFIA NOVA', username: 'sofianova', score: 9450, avatarUrl: '' }
+    ];
+  }
+  if (category === 'donors') {
+    return [
+      { nickname: 'ALEXANDER VIP', username: 'alexandervip', score: 18500, avatarUrl: '' },
+      { nickname: 'CAMILA STAR', username: 'camilastar', score: 9200, avatarUrl: '' },
+      { nickname: 'LUCAS GOLD', username: 'lucasgold', score: 4800, avatarUrl: '' }
+    ];
+  }
+  if (category === 'taptap') {
+    return [
+      { nickname: 'LUNA TURBO', username: 'lunaturbo', score: 19420, avatarUrl: '' },
+      { nickname: 'DIEGO FLASH', username: 'diegoflash', score: 12850, avatarUrl: '' },
+      { nickname: 'MIA SPARK', username: 'miaspark', score: 8340, avatarUrl: '' }
+    ];
+  }
+  return [
+    { nickname: 'SANTI CHAT', username: 'santichat', score: 214, avatarUrl: '' },
+    { nickname: 'ELENA LIVE', username: 'elenalive', score: 168, avatarUrl: '' },
+    { nickname: 'MARCO HYPE', username: 'marcohype', score: 119, avatarUrl: '' }
+  ];
+}
+
+async function emitLiveRankingSequence(category, { count = 3, simulate = false, source = 'studio', battleScores = null } = {}) {
+  const stats = detector.getLiveStats();
+  let raw = [];
+  if (simulate) {
+    raw = getDemoRankingList(category);
+  } else if (category === 'battle') {
+    raw = stats.battle.active && stats.battle.currentTop3.length > 0
+      ? stats.battle.currentTop3
+      : stats.battle.lastTop3;
+  } else if (category === 'donors') {
+    raw = stats.topDonors;
+  } else if (category === 'taptap') {
+    raw = stats.topTappers;
+  } else if (category === 'chat') {
+    raw = stats.topChatters;
+  }
+
+  if (!raw || raw.length === 0) {
+    const labelMap = {
+      battle: 'batalla PK',
+      donors: 'donadores',
+      taptap: 'Tap Tap',
+      chat: 'chat activo'
+    };
+    const msg = `Aún no hay datos reales de ${labelMap[category] || category} en este LIVE.`;
+    if (source === 'voice') {
+      io.emit('voice:feedback', { ok: false, message: msg });
+    }
+    return { ok: false, empty: true, error: msg };
+  }
+
+  const enriched = await Promise.all(
+    raw.slice(0, Math.max(1, Math.min(3, Number(count) || 3))).map(async (u) => ({
+      ...u,
+      avatarUrl: await resolveSafeLiveAvatar(u)
+    }))
+  );
+
+  const items = buildShowcaseItems(category, enriched, count);
+  const payload = {
+    id: `seq-${category}-${Date.now()}`,
+    category,
+    count: items.length,
+    simulate: Boolean(simulate),
+    source,
+    battleScores,
+    items,
+    timestamp: new Date().toISOString()
+  };
+
+  io.emit('showcase:sequence', payload);
+  return { ok: true, payload };
+}
+
+detector.on('liveStats', (stats) => {
+  io.emit('live:stats', stats);
+});
+
+detector.on('battleFinished', async (battlePayload) => {
+  if (!appState.config.autoBattleTop3) return;
+  if (!battlePayload?.top3?.length) return;
+  const enriched = await Promise.all(
+    battlePayload.top3.slice(0, 3).map(async (u) => ({
+      ...u,
+      avatarUrl: await resolveSafeLiveAvatar(u)
+    }))
+  );
+  const items = buildShowcaseItems('battle', enriched, 3);
+  io.emit('showcase:sequence', {
+    id: `battle-auto-${Date.now()}`,
+    category: 'battle',
+    count: items.length,
+    simulate: false,
+    source: 'auto-battle',
+    battleScores: {
+      hostScore: battlePayload.hostScore || 0,
+      rivalScore: battlePayload.rivalScore || 0
+    },
+    items,
+    timestamp: battlePayload.timestamp || new Date().toISOString()
+  });
+});
+
+detector.on('subscriberAlert', async (subEvent) => {
+  if (!appState.config.enableSubscriberAlerts) return;
+  const safeAvatar = await resolveSafeLiveAvatar(subEvent);
+  const isSuper = subEvent.kind === 'superfan';
+  const enriched = {
+    ...subEvent,
+    avatarUrl: safeAvatar,
+    level: isSuper ? 50 : 45,
+    badgeText: isSuper ? 'VIP' : 'SUB',
+    subtitle: subEvent.label || (isSuper ? 'NUEVO SUPER FAN' : 'NUEVO SUSCRIPTOR'),
+    bannerText: isSuper ? '✦ ¡NUEVO SUPER FAN! ✦' : '★ ¡NUEVO SUSCRIPTOR! ★',
+    tierLabel: isSuper ? 'SUPER FAN EXCLUSIVO · LIVE' : 'SUSCRIPCIÓN DEL CANAL · LIVE',
+    footerText: subEvent.months > 1 ? `★ ${subEvent.months} MESES APOYANDO ★` : '★ ¡BIENVENIDO AL EQUIPO VIP! ★'
+  };
+  io.emit('fanclub:subscriber', enriched);
+});
+
 // =========================================================================
 // HEALTHCHECK, VERSIÓN Y AUTO-ACTUALIZACIÓN
 // =========================================================================
@@ -251,6 +454,7 @@ app.get('/api/status', (req, res) => {
     customPlaques: appState.customPlaques || {},
     history: appState.history.slice(0, 20),
     logs: recentLogs.slice(0, 30),
+    liveStats: detector.getLiveStats(),
     google: googleSync.getPublicStatus(baseUrl),
     localUrls: getLocalIPs().map((ip) => `http://${ip}:${PORT}`)
   });
@@ -535,6 +739,16 @@ app.post('/api/config', (req, res) => {
   if (typeof body.plaqueScale === 'number' && body.plaqueScale >= 0.6 && body.plaqueScale <= 1.4) {
     appState.config.plaqueScale = Number(body.plaqueScale.toFixed(2));
   }
+  if (typeof body.liveShowcaseDurationMs === 'number' && body.liveShowcaseDurationMs >= 3000 && body.liveShowcaseDurationMs <= 15000) {
+    appState.config.liveShowcaseDurationMs = Math.round(body.liveShowcaseDurationMs);
+  }
+  if (typeof body.voiceWakeWord === 'string') {
+    const cleanWake = body.voiceWakeWord.trim().toLowerCase().slice(0, 24);
+    appState.config.voiceWakeWord = cleanWake || 'lays';
+  }
+  if (body.voiceDefaultCount === 1 || body.voiceDefaultCount === 3) {
+    appState.config.voiceDefaultCount = body.voiceDefaultCount;
+  }
 
   const boolKeys = [
     'autoConnect',
@@ -553,7 +767,10 @@ app.post('/api/config', (req, res) => {
     'capsulePartAnim',
     'capsuleAnimatedTex',
     'capsuleScanner',
-    'capsuleAutoFlip'
+    'capsuleAutoFlip',
+    'autoBattleTop3',
+    'enableSubscriberAlerts',
+    'voiceFeedbackHud'
   ];
   for (const key of boolKeys) {
     if (typeof body[key] === 'boolean') {
@@ -948,6 +1165,84 @@ app.post('/api/history/clear', (_req, res) => {
   res.json({ ok: true });
 });
 
+// =========================================================================
+// SECCIÓN EN VIVO: BATALLAS TOP 3, TOP DONADORES, TAP TAP, CHAT, SUPER FANS Y VOZ ("LAYS")
+// =========================================================================
+app.get('/api/live/stats', (_req, res) => {
+  res.json({ ok: true, liveStats: detector.getLiveStats() });
+});
+
+app.post('/api/live/reset', (_req, res) => {
+  detector.resetLiveStats();
+  res.json({ ok: true, liveStats: detector.getLiveStats() });
+});
+
+app.post('/api/live/trigger', async (req, res) => {
+  const category = String(req.body?.category || '').trim().toLowerCase();
+  const count = req.body?.count === 1 ? 1 : 3;
+  const simulate = Boolean(req.body?.simulate);
+  const source = String(req.body?.source || 'studio');
+
+  if (category === 'club' || category === 'normal' || category === 'mvp') {
+    io.emit('showcase:return-club', { source });
+    if (source === 'voice') {
+      io.emit('voice:feedback', { ok: true, message: 'Volviendo al Club de Fans MVP' });
+    }
+    return res.json({ ok: true, category: 'club' });
+  }
+
+  if (category === 'next') {
+    io.emit('showcase:next', { source });
+    return res.json({ ok: true, category: 'next' });
+  }
+
+  if (category === 'subscriber' || category === 'superfan') {
+    const isSuper = category === 'superfan';
+    const recent = detector.getLiveStats().recentSubscribers.find((s) => (isSuper ? s.kind === 'superfan' : true));
+    const base = (!simulate && recent) ? recent : {
+      id: `sub-sim-${Date.now()}`,
+      nickname: isSuper ? 'ASTRID GALAXY' : 'SOFIA ROYAL',
+      username: isSuper ? 'astridgalaxy' : 'sofiaroyal',
+      avatarUrl: '',
+      kind: isSuper ? 'superfan' : 'subscriber',
+      months: isSuper ? 1 : 3,
+      label: isSuper ? 'NUEVO SUPER FAN' : 'SUSCRIPTOR · 3 MESES'
+    };
+    const safeAvatar = await resolveSafeLiveAvatar(base);
+    io.emit('fanclub:subscriber', {
+      ...base,
+      avatarUrl: safeAvatar,
+      level: isSuper ? 50 : 45,
+      badgeText: isSuper ? 'VIP' : 'SUB',
+      subtitle: base.label,
+      bannerText: isSuper ? '✦ ¡NUEVO SUPER FAN! ✦' : '★ ¡NUEVO SUSCRIPTOR! ★',
+      tierLabel: isSuper ? 'SUPER FAN EXCLUSIVO · LIVE' : 'SUSCRIPCIÓN DEL CANAL · LIVE',
+      footerText: base.months > 1 ? `★ ${base.months} MESES APOYANDO ★` : '★ ¡BIENVENIDO AL EQUIPO VIP! ★',
+      isTest: simulate
+    });
+    return res.json({ ok: true, category });
+  }
+
+  if (['battle', 'donors', 'taptap', 'chat'].includes(category)) {
+    const result = await emitLiveRankingSequence(category, { count, simulate, source });
+    if (!result.ok) {
+      return res.status(404).json(result);
+    }
+    if (source === 'voice') {
+      const names = {
+        battle: count === 1 ? 'MVP #1 de la Batalla' : 'Top 3 de la Batalla (3 → 2 → 1)',
+        donors: count === 1 ? 'Top #1 Donador' : 'Top 3 Donadores (3 → 2 → 1)',
+        taptap: count === 1 ? 'Top #1 Tap Tap' : 'Top 3 Tap Tap (3 → 2 → 1)',
+        chat: count === 1 ? 'Top #1 del Chat' : 'Top 3 Más Activos del Chat'
+      };
+      io.emit('voice:feedback', { ok: true, message: `Mostrando ${names[category]}` });
+    }
+    return res.json(result);
+  }
+
+  return res.status(400).json({ ok: false, error: 'Categoría no válida.' });
+});
+
 app.get('/control', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.join(__dirname, 'public', 'control.html'));
@@ -970,8 +1265,46 @@ io.on('connection', async (socket) => {
     customPlaques: appState.customPlaques || {},
     history: appState.history.slice(0, 20),
     logs: recentLogs.slice(0, 30),
+    liveStats: detector.getLiveStats(),
     google: googleSync.getPublicStatus(baseUrl),
     localUrls: getLocalIPs().map((ip) => `http://${ip}:${PORT}`)
+  });
+
+  // Permite que el asistente de voz "Lays" en /control (PC o celular) dispare comandos en el iPad al instante!
+  socket.on('voice:command', async (cmd) => {
+    const action = String(cmd?.action || '').trim().toLowerCase();
+    const count = cmd?.count === 1 ? 1 : 3;
+    const simulate = Boolean(cmd?.simulate);
+    if (action === 'power-on' || action === 'power-off') {
+      const on = action === 'power-on';
+      appState.config.isPoweredOn = on;
+      persistAndSync();
+      io.emit('config:update', getPublicConfig());
+      io.emit('voice:feedback', { ok: true, message: on ? 'Pantalla encendida' : 'Pantalla en espera' });
+      return;
+    }
+    if (action === 'club' || action === 'normal') {
+      io.emit('showcase:return-club', { source: 'voice' });
+      io.emit('voice:feedback', { ok: true, message: 'Volviendo al Club de Fans MVP' });
+      return;
+    }
+    if (action === 'next') {
+      io.emit('showcase:next', { source: 'voice' });
+      io.emit('voice:feedback', { ok: true, message: 'Siguiente MVP' });
+      return;
+    }
+    if (['battle', 'donors', 'taptap', 'chat'].includes(action)) {
+      const res = await emitLiveRankingSequence(action, { count, simulate, source: 'voice' });
+      if (res.ok) {
+        const names = {
+          battle: count === 1 ? 'MVP #1 de la Batalla' : 'Top 3 de la Batalla',
+          donors: count === 1 ? 'Top #1 Donador' : 'Top 3 Donadores',
+          taptap: count === 1 ? 'Top #1 Tap Tap' : 'Top 3 Tap Tap',
+          chat: count === 1 ? 'Top #1 del Chat' : 'Top 3 del Chat'
+        };
+        io.emit('voice:feedback', { ok: true, message: `Mostrando ${names[action]}` });
+      }
+    }
   });
 });
 

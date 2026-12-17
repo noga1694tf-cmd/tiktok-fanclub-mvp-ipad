@@ -2301,7 +2301,7 @@ export class BlenderPlaqueEngine {
     const rawName = (person.nickname || person.username || 'MVP FAN').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 32);
     const textDepth = Math.max(0.015, Math.min(0.095, Number(config.textDepth ?? 0.042)));
     const userTextScale = Number(config.textScale ?? 1.0);
-    const showHandle = Boolean(config.showHandle && person.username);
+    const showHandle = Boolean(person.subtitle || (config.showHandle && person.username));
     const nameZ = isCapsule ? 0.125 : relief * 0.25;
 
     this.activeNameplateBounds = {
@@ -2436,7 +2436,9 @@ export class BlenderPlaqueEngine {
     }
 
     if (showHandle) {
-      const handleStr = `@${String(person.username).replace(/^@/, '').slice(0, 28)}`;
+      const handleStr = person.subtitle
+        ? String(person.subtitle).toUpperCase().slice(0, 28)
+        : `@${String(person.username).replace(/^@/, '').slice(0, 28)}`;
       const hGeo = new TextGeometry(handleStr, {
         font,
         size: 0.12,
@@ -2474,9 +2476,9 @@ export class BlenderPlaqueEngine {
       this.nameGroup.add(hMesh);
     }
 
-    // 3. NIVEL EN NÚMEROS 3D BISELADOS SIN DEFORMACIÓN + HOLOGRÁFICO ARMÓNICO
+    // 3. NIVEL O PUESTO (#1, #2, #3, SUB, VIP) EN NÚMEROS/LETRAS 3D BISELADOS SIN DEFORMACIÓN
     const lv = sockets.level;
-    const lvlStr = String(level);
+    const lvlStr = person.badgeText ? String(person.badgeText).toUpperCase().slice(0, 4) : String(level);
 
     if (pIdx >= 5 || isCapsule) {
       const discGeo = new THREE.CircleGeometry(lv.radius3d * (isCapsule ? 0.78 : 0.80), 6);

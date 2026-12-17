@@ -12,3 +12,4 @@ create table if not exists public.fanclub_accounts (
 
 -- Activa Row Level Security sin políticas públicas para que solo el servidor (service_role / secret key) acceda
 alter table public.fanclub_accounts enable row level security;
+grant all on table public.fanclub_accounts to service_role;

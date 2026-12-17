@@ -1,5 +1,6 @@
 import { FanClubSound } from './animations.js';
 import { BlenderPlaqueEngine } from './plaque3d.js';
+import { LaysVoiceAssistant } from './voiceAssistant.js';
 
 const socket = io();
 const sound = new FanClubSound();
@@ -75,8 +76,18 @@ let config = {
   soundEnabled: true,
   autoPromoteMvpLevel: 30,
   autoReloadOnUpdate: false,
+  autoBattleTop3: true,
+  enableSubscriberAlerts: true,
+  liveShowcaseDurationMs: 5500,
+  voiceWakeWord: 'lays',
+  voiceDefaultCount: 3,
+  voiceFeedbackHud: true,
   plaqueScale: 1.0
 };
+
+let lastLiveStats = null;
+let voiceToastTimer = null;
+let laysVoice = null;
 
 let manualBackView = false;
 
@@ -179,6 +190,38 @@ function updateStageBanners(person, mode) {
   const badge = $('stage-tier-badge');
   const prev = $('stage-prev-level');
 
+  if (mode === 'ranking') {
+    banner.textContent = person.bannerText || `👑 TOP ${person.badgeText || '#1'} EN VIVO 👑`;
+    banner.classList.add('is-levelup');
+    $('mode-chip').textContent = `${person.badgeText || '#1'} · ${(person.category || 'LIVE').toUpperCase()}`;
+    $('mode-chip').classList.add('is-interrupt');
+    if (person.footerText) {
+      prev.hidden = false;
+      prev.textContent = person.footerText;
+    } else {
+      prev.hidden = true;
+    }
+    badge.textContent = person.tierLabel || `${tier.name} · LIVE`;
+    badge.hidden = !config.showTierLabel;
+    return;
+  }
+
+  if (mode === 'subscriber') {
+    banner.textContent = person.bannerText || '✦ ¡NUEVO SUPER FAN! ✦';
+    banner.classList.add('is-levelup');
+    $('mode-chip').textContent = person.kind === 'superfan' ? '✦ SUPER FAN' : '★ SUSCRIPTOR';
+    $('mode-chip').classList.add('is-interrupt');
+    if (person.footerText) {
+      prev.hidden = false;
+      prev.textContent = person.footerText;
+    } else {
+      prev.hidden = true;
+    }
+    badge.textContent = person.tierLabel || 'SUPER FAN · LIVE';
+    badge.hidden = !config.showTierLabel;
+    return;
+  }
+
   if (mode === 'levelup') {
     banner.textContent = lvl >= 50 ? '✦ NIVEL MÁXIMO ALCANZADO ✦' : '★ ¡SUBIÓ DE NIVEL! ★';
     banner.classList.add('is-levelup');
@@ -280,6 +323,36 @@ function updateQueueChip() {
   }
 }
 
+function pickEscalatingAnimation(event) {
+  const isCap = config.activeCollection === 'capsules';
+  if (event.isSubscriberAlert) {
+    return isCap ? 'capsule-tarot-reveal' : 'eclipse-reveal';
+  }
+  if (event.isRankingItem) {
+    const r = Number(event.rank) || 1;
+    // Cada puesto sube la épica de la animación (#3 -> #2 -> #1 Campeón Supremo!)
+    if (r >= 3) return isCap ? 'capsule-card-deal' : 'pendulum-hero';
+    if (r === 2) return isCap ? 'capsule-wing-bloom' : 'vortex-summon';
+    return isCap ? 'capsule-assembly' : 'meteor-slam';
+  }
+  const overrideAnim =
+    typeof event.source === 'string' && event.source.startsWith('simulador:')
+      ? event.source.split(':')[1]
+      : '';
+  return overrideAnim || config.animationStyle || 'holo-flip';
+}
+
+function getEventDisplayDuration(event) {
+  if (event.isRankingItem) {
+    const base = Number(config.liveShowcaseDurationMs || 5500);
+    const r = Number(event.rank) || 1;
+    if (r === 1) return Math.round(base * 1.35);
+    if (r === 2) return Math.round(base * 1.05);
+    return Math.round(base * 0.90);
+  }
+  return Number(config.alertDurationMs || 7000);
+}
+
 async function playNextLevelUp() {
   if (levelUpQueue.length === 0) {
     resumeMvpShowcase();
@@ -294,30 +367,67 @@ async function playNextLevelUp() {
   renderMvpDots();
 
   currentPerson = event;
-  currentMode = 'levelup';
+  currentMode = event.isRankingItem ? 'ranking' : event.isSubscriberAlert ? 'subscriber' : 'levelup';
   engine.plaquePivot.visible = true;
   $('stage-overlay').style.opacity = '1';
 
-  updateStageBanners(event, 'levelup');
+  updateStageBanners(event, currentMode);
   await engine.updatePlaque({ person: event, config, isLevelUp: true });
 
-  const overrideAnim =
-    typeof event.source === 'string' && event.source.startsWith('simulador:')
-      ? event.source.split(':')[1]
-      : '';
-  const animName = overrideAnim || config.animationStyle || 'holo-flip';
-
+  const animName = pickEscalatingAnimation(event);
   engine.triggerLevelUpVfx(event.level, animName, config.accentOverride, config.favoriteAnimations || []);
   sound.playLevelUp(event.level);
 
   if (interruptTimer) clearTimeout(interruptTimer);
-  interruptTimer = setTimeout(() => playNextLevelUp(), config.alertDurationMs || 7000);
+  interruptTimer = setTimeout(() => playNextLevelUp(), getEventDisplayDuration(event));
 }
 
 function enqueueLevelUp(event) {
   levelUpQueue.push(event);
   updateQueueChip();
   if (!isInterrupting) playNextLevelUp();
+}
+
+function playLiveSequence(seqPayload) {
+  if (!seqPayload || !Array.isArray(seqPayload.items) || seqPayload.items.length === 0) return;
+  localUnlocked = true;
+  $('power-overlay').classList.add('hidden');
+  sound.unlock();
+
+  // Reemplazar cualquier secuencia de ranking anterior para que los comandos de voz/botones respondan al instante
+  for (let i = levelUpQueue.length - 1; i >= 0; i--) {
+    if (levelUpQueue[i].isRankingItem) levelUpQueue.splice(i, 1);
+  }
+  const tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true }));
+  // Insertar al frente de la cola para iniciar inmediatamente en orden #3 -> #2 -> #1
+  levelUpQueue.unshift(...tagged);
+  updateQueueChip();
+
+  if (interruptTimer) {
+    clearTimeout(interruptTimer);
+    interruptTimer = null;
+  }
+  playNextLevelUp();
+}
+
+function enqueueSubscriberAlert(subEvent) {
+  if (!subEvent) return;
+  localUnlocked = true;
+  $('power-overlay').classList.add('hidden');
+  sound.unlock();
+  levelUpQueue.push({ ...subEvent, isSubscriberAlert: true });
+  updateQueueChip();
+  if (!isInterrupting) playNextLevelUp();
+}
+
+function returnImmediatelyToClub() {
+  if (interruptTimer) {
+    clearTimeout(interruptTimer);
+    interruptTimer = null;
+  }
+  levelUpQueue.length = 0;
+  updateQueueChip();
+  resumeMvpShowcase();
 }
 
 let refreshTimer = null;
@@ -574,6 +684,28 @@ function applyConfig(nextCfg) {
   $('cfg-sound').checked = Boolean(config.soundEnabled);
   $('cfg-clean-cam').checked = Boolean(config.cleanCameraMode);
   if ($('cfg-auto-reload')) $('cfg-auto-reload').checked = Boolean(config.autoReloadOnUpdate);
+  if ($('cfg-auto-battle')) $('cfg-auto-battle').checked = config.autoBattleTop3 !== false;
+  if ($('cfg-sub-alerts')) $('cfg-sub-alerts').checked = config.enableSubscriberAlerts !== false;
+  if ($('cfg-voice-hud')) $('cfg-voice-hud').checked = config.voiceFeedbackHud !== false;
+  if ($('cfg-voice-wake')) {
+    const ww = config.voiceWakeWord || 'lays';
+    if (document.activeElement !== $('cfg-voice-wake')) $('cfg-voice-wake').value = ww;
+    if ($('btn-hud-voice') && !(laysVoice && laysVoice.active)) {
+      $('btn-hud-voice').textContent = `🎙️ ${ww.charAt(0).toUpperCase() + ww.slice(1)}`;
+    }
+  }
+  if ($('cfg-voice-count')) $('cfg-voice-count').value = String(config.voiceDefaultCount === 1 ? 1 : 3);
+  if ($('cfg-live-dur')) {
+    const ldSec = Number(config.liveShowcaseDurationMs || 5500) / 1000;
+    $('cfg-live-dur').value = ldSec;
+    if ($('val-live-dur')) $('val-live-dur').textContent = `${ldSec.toFixed(1)}s`;
+  }
+  if (laysVoice) {
+    laysVoice.setConfig({
+      wakeWord: config.voiceWakeWord || 'lays',
+      defaultCount: config.voiceDefaultCount === 1 ? 1 : 3
+    });
+  }
   if ($('cfg-auto-min')) {
     const minL = Number(config.autoPromoteMvpLevel || 30);
     $('cfg-auto-min').value = minL;
@@ -822,6 +954,7 @@ socket.on('init', (data) => {
   if (data.config) applyConfig(data.config);
   if (data.tiktok) applyTikTokStatus(data.tiktok);
   if (data.google) applyGoogleStatus(data.google);
+  if (data.liveStats) renderLiveStats(data.liveStats);
 
   if (Array.isArray(data.localUrls) && data.localUrls.length) {
     $('remote-links').innerHTML = data.localUrls.map((u) => `<div>${u}/control</div>`).join('');
@@ -849,6 +982,20 @@ socket.on('mvps:update', (nextMvps) => {
   }
 });
 socket.on('fanclub:levelup', enqueueLevelUp);
+socket.on('fanclub:subscriber', enqueueSubscriberAlert);
+socket.on('showcase:sequence', playLiveSequence);
+socket.on('showcase:return-club', returnImmediatelyToClub);
+socket.on('showcase:next', () => {
+  if (!isInterrupting && mvps.length > 0) {
+    showMvpAt(mvpIndex + 1, true);
+    scheduleNextMvp();
+  }
+});
+socket.on('live:stats', renderLiveStats);
+socket.on('voice:feedback', (fb) => {
+  if (!fb?.message) return;
+  showVoiceToast(fb.message, !fb.ok);
+});
 
 // Controles principales
 $('btn-power-start').addEventListener('click', () => setPower(true, $('power-username').value));
@@ -1178,7 +1325,10 @@ $('cfg-scale').addEventListener('change', (e) => patchConfig({ plaqueScale: pars
   ['cfg-cap-auto-flip', 'capsuleAutoFlip'],
   ['cfg-sound', 'soundEnabled'],
   ['cfg-clean-cam', 'cleanCameraMode'],
-  ['cfg-auto-reload', 'autoReloadOnUpdate']
+  ['cfg-auto-reload', 'autoReloadOnUpdate'],
+  ['cfg-auto-battle', 'autoBattleTop3'],
+  ['cfg-sub-alerts', 'enableSubscriberAlerts'],
+  ['cfg-voice-hud', 'voiceFeedbackHud']
 ].forEach(([id, key]) => {
   if ($(id)) $(id).addEventListener('change', (e) => patchConfig({ [key]: e.target.checked }));
 });
@@ -1395,3 +1545,235 @@ document.querySelectorAll('.quick-lvl').forEach((btn) => {
     fireSimulatedLevel(lvl);
   });
 });
+
+// =========================================================================
+// SECCIÓN EN VIVO (BATALLAS TOP 3, DONADORES, TAP TAP, CHAT, SUPER FANS) + VOZ "LAYS"
+// =========================================================================
+function showVoiceToast(message, isError = false) {
+  if (config.voiceFeedbackHud === false && !isError) return;
+  const toast = $('voice-toast');
+  if (!toast) return;
+  const ww = config.voiceWakeWord || 'Lays';
+  const label = ww.charAt(0).toUpperCase() + ww.slice(1);
+  toast.textContent = `${isError ? '⚠' : '🎙️'} ${label}: ${message}`;
+  toast.classList.toggle('is-error', Boolean(isError));
+  toast.hidden = false;
+  clearTimeout(voiceToastTimer);
+  voiceToastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 3200);
+}
+
+function renderMiniRankRows(containerId, list, unitLabel, emptyText) {
+  const el = $(containerId);
+  if (!el) return;
+  if (!Array.isArray(list) || list.length === 0) {
+    el.innerHTML = `<div class="live-empty-note">${escapeHtml(emptyText)}</div>`;
+    return;
+  }
+  const medals = ['👑', '🥈', '🥉'];
+  el.innerHTML = list.slice(0, 3).map((u, idx) => `
+    <div class="live-rank-row">
+      <span class="rk-num">${medals[idx] || '#' + (idx + 1)}</span>
+      <span class="rk-name">${escapeHtml(u.nickname || u.username || 'Fan')}</span>
+      <span class="rk-val">${Number(u.score || 0).toLocaleString('es-MX')} ${escapeHtml(unitLabel)}</span>
+    </div>
+  `).join('');
+}
+
+function renderLiveStats(stats) {
+  if (!stats) return;
+  lastLiveStats = stats;
+
+  const b = stats.battle || {};
+  const bStatus = $('battle-live-status');
+  if (bStatus) {
+    if (b.active) {
+      bStatus.textContent = `⚔️ BATALLA EN VIVO · ${Number(b.hostScore || 0).toLocaleString('es-MX')} vs ${Number(b.rivalScore || 0).toLocaleString('es-MX')} pts`;
+    } else if (b.lastTop3 && b.lastTop3.length > 0) {
+      bStatus.textContent = `🏆 Última batalla guardada (${b.lastTop3.length} MVPs listos)`;
+    } else {
+      bStatus.textContent = '⚔️ Sin batalla activa en este momento';
+    }
+  }
+  const battleList = b.active && b.currentTop3?.length ? b.currentTop3 : (b.lastTop3 || []);
+  renderMiniRankRows('battle-top3-list', battleList, 'pts', 'Al iniciar una batalla PK aquí aparecerá tu Top 3 en vivo.');
+
+  if ($('live-total-coins')) $('live-total-coins').textContent = `${Number(stats.totals?.totalCoins || 0).toLocaleString('es-MX')} monedas`;
+  if ($('live-total-likes')) $('live-total-likes').textContent = `${Number(stats.totals?.totalLikes || 0).toLocaleString('es-MX')} taps`;
+  if ($('live-total-msgs')) $('live-total-msgs').textContent = `${Number(stats.totals?.totalMessages || 0).toLocaleString('es-MX')} msjs`;
+
+  renderMiniRankRows('live-donors-list', stats.topDonors || [], 'mon.', 'Aún sin regalos registrados en este LIVE.');
+  renderMiniRankRows('live-taptap-list', stats.topTappers || [], 'taps', 'Aún sin Tap Tap registrados en este LIVE.');
+  renderMiniRankRows('live-chat-list', stats.topChatters || [], 'msjs', 'Aún sin mensajes registrados en este LIVE.');
+
+  const subsEl = $('recent-subs-list');
+  if (subsEl) {
+    const subs = stats.recentSubscribers || [];
+    if (!subs.length) {
+      subsEl.innerHTML = '<div class="live-empty-note">Aún sin nuevos Suscriptores o Super Fans en este LIVE.</div>';
+    } else {
+      subsEl.innerHTML = subs.slice(0, 4).map((s) => `
+        <div class="live-rank-row">
+          <span class="rk-num">${s.kind === 'superfan' ? '✦' : '★'}</span>
+          <span class="rk-name">${escapeHtml(s.nickname || s.username)}</span>
+          <span class="rk-val">${escapeHtml(s.label || 'VIP')}</span>
+        </div>
+      `).join('');
+    }
+  }
+}
+
+async function triggerLiveRanking(category, { count = 3, simulate = false, source = 'studio' } = {}) {
+  localUnlocked = true;
+  sound.unlock();
+  const msgEl = $('live-rank-msg');
+  try {
+    const res = await fetch('/api/live/trigger', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category, count, simulate, source })
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      if (msgEl) msgEl.textContent = `⚠ ${d.error || 'Sin datos aún.'}`;
+      if (source === 'voice') showVoiceToast(d.error || 'Aún no hay datos en este LIVE', true);
+      return false;
+    }
+    if (msgEl) msgEl.textContent = '';
+    return true;
+  } catch {
+    if (msgEl) msgEl.textContent = 'Error enviando comando al servidor.';
+    return false;
+  }
+}
+
+laysVoice = new LaysVoiceAssistant({
+  wakeWord: config.voiceWakeWord || 'lays',
+  defaultCount: config.voiceDefaultCount || 3,
+  onStatus: ({ state, detail, active, wakeWord }) => {
+    const pill = $('voice-status-pill');
+    const btn = $('btn-voice-toggle');
+    const hudBtn = $('btn-hud-voice');
+    const capWake = (wakeWord || 'lays').charAt(0).toUpperCase() + (wakeWord || 'lays').slice(1);
+    if (pill) pill.textContent = `${active ? '🟢' : '🎙️'} ${detail}`;
+    if (btn) {
+      btn.textContent = active ? `🔴 Desactivar "${capWake}"` : `🎙️ Activar micrófono ("${capWake}")`;
+      btn.className = active ? 'btn btn-pink' : 'btn btn-primary';
+    }
+    if (hudBtn) {
+      hudBtn.textContent = state === 'armed' ? `✨ ${capWake}…` : active ? `🎙️ ${capWake} ON` : `🎙️ ${capWake}`;
+      hudBtn.classList.toggle('voice-listening', active && state !== 'armed');
+      hudBtn.classList.toggle('voice-armed', state === 'armed');
+    }
+    if (state === 'armed') showVoiceToast('Te escucho… di tu comando', false);
+    if (state === 'error' || state === 'unsupported') showVoiceToast(detail, true);
+  },
+  onTranscript: (text) => {
+    const el = $('voice-last-heard');
+    if (el) el.textContent = `Último escuchado: "${text}"`;
+  },
+  onCommand: (cmd) => {
+    localUnlocked = true;
+    sound.unlock();
+    if (cmd.action === 'power-on') {
+      setPower(true);
+      showVoiceToast('Pantalla encendida');
+      return;
+    }
+    if (cmd.action === 'power-off') {
+      setPower(false);
+      showVoiceToast('Pantalla en espera');
+      return;
+    }
+    if (cmd.action === 'club') {
+      triggerLiveRanking('club', { source: 'voice' });
+      return;
+    }
+    if (cmd.action === 'next') {
+      triggerLiveRanking('next', { source: 'voice' });
+      return;
+    }
+    if (cmd.action === 'superfan' || cmd.action === 'subscriber') {
+      triggerLiveRanking(cmd.action, { simulate: cmd.simulate, source: 'voice' });
+      showVoiceToast(`Mostrando ${cmd.label}`);
+      return;
+    }
+    triggerLiveRanking(cmd.action, { count: cmd.count, simulate: cmd.simulate, source: 'voice' });
+  }
+});
+
+function toggleVoiceListening() {
+  localUnlocked = true;
+  sound.unlock();
+  if (laysVoice.active) {
+    laysVoice.stop();
+  } else {
+    laysVoice.setConfig({
+      wakeWord: config.voiceWakeWord || 'lays',
+      defaultCount: config.voiceDefaultCount === 1 ? 1 : 3
+    });
+    laysVoice.start();
+  }
+}
+
+if ($('btn-voice-toggle')) $('btn-voice-toggle').addEventListener('click', toggleVoiceListening);
+if ($('btn-hud-voice')) $('btn-hud-voice').addEventListener('click', toggleVoiceListening);
+
+if ($('cfg-voice-wake')) {
+  $('cfg-voice-wake').addEventListener('change', (e) => {
+    const w = e.target.value.trim().toLowerCase() || 'lays';
+    e.target.value = w;
+    laysVoice.setConfig({ wakeWord: w });
+    patchConfig({ voiceWakeWord: w });
+  });
+}
+if ($('cfg-voice-count')) {
+  $('cfg-voice-count').addEventListener('change', (e) => {
+    const c = parseInt(e.target.value, 10) === 1 ? 1 : 3;
+    laysVoice.setConfig({ defaultCount: c });
+    patchConfig({ voiceDefaultCount: c });
+  });
+}
+if ($('cfg-live-dur')) {
+  $('cfg-live-dur').addEventListener('input', (e) => {
+    if ($('val-live-dur')) $('val-live-dur').textContent = `${Number(e.target.value).toFixed(1)}s`;
+  });
+  $('cfg-live-dur').addEventListener('change', (e) => {
+    patchConfig({ liveShowcaseDurationMs: Math.round(Number(e.target.value) * 1000) });
+  });
+}
+
+if ($('btn-live-battle')) $('btn-live-battle').addEventListener('click', () => triggerLiveRanking('battle', { count: 3, simulate: false }));
+if ($('btn-sim-battle')) $('btn-sim-battle').addEventListener('click', () => triggerLiveRanking('battle', { count: 3, simulate: true }));
+
+document.querySelectorAll('.live-trig').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    triggerLiveRanking(btn.dataset.cat, {
+      count: parseInt(btn.dataset.count, 10) === 1 ? 1 : 3,
+      simulate: false
+    });
+  });
+});
+document.querySelectorAll('.live-sim').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    triggerLiveRanking(btn.dataset.cat, { count: 3, simulate: true });
+  });
+});
+
+if ($('btn-live-return-club')) {
+  $('btn-live-return-club').addEventListener('click', () => triggerLiveRanking('club'));
+}
+if ($('btn-live-reset')) {
+  $('btn-live-reset').addEventListener('click', async () => {
+    if (!window.confirm('¿Reiniciar los contadores de Donadores, Tap Tap, Chat y Batalla de este LIVE?')) return;
+    await fetch('/api/live/reset', { method: 'POST' });
+    if ($('live-rank-msg')) $('live-rank-msg').textContent = '✅ Contadores del LIVE reiniciados.';
+  });
+}
+if ($('btn-sim-superfan')) {
+  $('btn-sim-superfan').addEventListener('click', () => triggerLiveRanking('superfan', { simulate: true }));
+}
+if ($('btn-sim-sub')) {
+  $('btn-sim-sub').addEventListener('click', () => triggerLiveRanking('subscriber', { simulate: true }));
+}

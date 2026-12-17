@@ -161,6 +161,31 @@
         <div id="hist" class="list"></div>
         <button id="btn-clear" class="btn-ghost">Limpiar historial</button>
       </div>
+
+      <div class="card" style="grid-column: 1 / -1; border-color: rgba(168,85,247,0.45); background: linear-gradient(155deg, rgba(17,21,39,0.96), rgba(32,18,52,0.92));">
+        <h2>5. 🎙️ Voz "Lays" y Rankings EN VIVO (Se muestran en el iPad)</h2>
+        <p style="font-size:12.5px; color:#cbd5e1;">Activa <strong>Lays</strong> en tu PC o celular (micrófono más cercano a ti) para mandar comandos por voz al iPad: <em>"Lays, top donador"</em>, <em>"Lays, top tap tap"</em>, <em>"Lays, top chat"</em>, <em>"Lays, batalla"</em> o <em>"Lays, volver"</em>.</p>
+        <div class="row">
+          <button id="btn-ctrl-voice" class="btn-primary" style="flex:1;">🎙️ Activar "Lays" en este dispositivo</button>
+          <span id="ctrl-voice-status" class="pill" style="font-size:12px;">🎙️ Voz apagada</span>
+        </div>
+        <div id="ctrl-voice-heard" class="msg" style="color:#7dd3fc;"></div>
+        <div class="row">
+          <button class="btn-pink ctrl-live" data-cat="battle" data-count="3">⚔️ Top 3 Batalla</button>
+          <button class="btn-primary ctrl-live" data-cat="donors" data-count="3">💎 Top 3 Donadores</button>
+          <button class="btn-primary ctrl-live" data-cat="taptap" data-count="3">❤️ Top 3 Tap Tap</button>
+          <button class="btn-primary ctrl-live" data-cat="chat" data-count="3">💬 Top 3 Chat</button>
+          <button class="btn-ghost ctrl-live" data-cat="club" data-count="3">↩ Volver al Club</button>
+        </div>
+        <div class="row">
+          <button class="btn-ghost ctrl-sim" data-cat="battle">🎬 Demo Batalla 3→1</button>
+          <button class="btn-ghost ctrl-sim" data-cat="donors">🎬 Demo Donadores</button>
+          <button class="btn-ghost ctrl-sim" data-cat="taptap">🎬 Demo Tap Tap</button>
+          <button class="btn-ghost ctrl-sim" data-cat="chat">🎬 Demo Chat</button>
+          <button class="btn-ghost ctrl-sim" data-cat="superfan">✦ Demo Super Fan</button>
+        </div>
+        <p id="ctrl-live-msg" class="msg"></p>
+      </div>
     </div>
 
     <div class="card">
@@ -170,7 +195,8 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script>
+  <script type="module">
+    import { LaysVoiceAssistant } from '/voiceAssistant.js';
     const socket = io();
     const $ = (id) => document.getElementById(id);
     let isPoweredOn = false;
@@ -198,6 +224,10 @@
       $('clean').checked = Boolean(cfg.cleanCameraMode);
       $('show-mvp').checked = Boolean(cfg.showMvpDefault);
       $('sound').checked = Boolean(cfg.soundEnabled);
+      ctrlVoice.setConfig({
+        wakeWord: cfg.voiceWakeWord || 'lays',
+        defaultCount: cfg.voiceDefaultCount === 1 ? 1 : 3
+      });
     }
 
     function renderHistory(items) {
@@ -254,6 +284,50 @@
     $('btn-test').addEventListener('click', () => fire(parseInt($('t-level').value, 10) || 50));
     document.querySelectorAll('.q').forEach((b) => b.addEventListener('click', () => fire(parseInt(b.dataset.lvl, 10))));
     $('btn-clear').addEventListener('click', () => fetch('/api/history/clear', { method: 'POST' }));
+
+    async function triggerFromControl(category, { count = 3, simulate = false, source = 'control' } = {}) {
+      const r = await fetch('/api/live/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category, count, simulate, source })
+      });
+      const d = await r.json();
+      $('ctrl-live-msg').textContent = r.ok ? `✅ Enviado al iPad (${category})` : `⚠ ${d.error || 'Sin datos aún'}`;
+    }
+
+    document.querySelectorAll('.ctrl-live').forEach((b) => {
+      b.addEventListener('click', () => triggerFromControl(b.dataset.cat, { count: parseInt(b.dataset.count, 10) || 3, simulate: false }));
+    });
+    document.querySelectorAll('.ctrl-sim').forEach((b) => {
+      b.addEventListener('click', () => triggerFromControl(b.dataset.cat, { count: 3, simulate: true }));
+    });
+
+    const ctrlVoice = new LaysVoiceAssistant({
+      wakeWord: 'lays',
+      defaultCount: 3,
+      onStatus: ({ detail, active, wakeWord }) => {
+        const cap = (wakeWord || 'lays').charAt(0).toUpperCase() + (wakeWord || 'lays').slice(1);
+        $('ctrl-voice-status').textContent = `${active ? '🟢' : '🎙️'} ${detail}`;
+        $('btn-ctrl-voice').textContent = active ? `🔴 Desactivar "${cap}"` : `🎙️ Activar "${cap}" en este dispositivo`;
+        $('btn-ctrl-voice').className = active ? 'btn-pink' : 'btn-primary';
+      },
+      onTranscript: (txt) => {
+        $('ctrl-voice-heard').textContent = `Escuchado: "${txt}"`;
+      },
+      onCommand: (cmd) => {
+        if (cmd.action === 'superfan' || cmd.action === 'subscriber') {
+          triggerFromControl(cmd.action, { simulate: cmd.simulate, source: 'voice' });
+        } else {
+          socket.emit('voice:command', cmd);
+          $('ctrl-live-msg').textContent = `🎙️ Comando enviado al iPad: ${cmd.label}`;
+        }
+      }
+    });
+
+    $('btn-ctrl-voice').addEventListener('click', () => {
+      if (ctrlVoice.active) ctrlVoice.stop();
+      else ctrlVoice.start();
+    });
   </script>
 </body>
 </html>

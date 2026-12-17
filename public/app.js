@@ -750,10 +750,10 @@ function applyGoogleStatus(google) {
       pic.hidden = true;
     }
     const syncText = google.isSyncing
-      ? '⏳ Sincronizando con Google Drive…'
+      ? '⏳ Guardando en Base de Datos…'
       : google.lastSyncAt
-        ? `✅ Sincronizado: ${new Date(google.lastSyncAt).toLocaleString()}`
-        : '✅ Vinculado · Listo para respaldar';
+        ? `✅ Guardado en DB: ${new Date(google.lastSyncAt).toLocaleString()}`
+        : '✅ Conectado a Base de Datos PostgreSQL';
     $('google-last-sync').textContent = syncText;
     if (google.lastSyncError) {
       $('google-msg').textContent = `⚠ ${google.lastSyncError}`;
@@ -762,11 +762,16 @@ function applyGoogleStatus(google) {
     if (linkedPanel) linkedPanel.hidden = true;
     if (unlinkedPanel) unlinkedPanel.hidden = false;
     if (setupHelp) setupHelp.hidden = Boolean(google.configured);
+    if ($('google-setup-detail')) {
+      const dbOk = google.dbConfigured ? '✅ Base de datos conectada' : '⚠ Falta SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY';
+      const gOk = google.googleConfigured ? '✅ Google Auth listo' : '⚠ Falta GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET';
+      $('google-setup-detail').innerHTML = `${dbOk} · ${gOk}. URI de redirección autorizada en Google Cloud:`;
+    }
     if (linkBtn) {
       linkBtn.style.opacity = google.configured ? '1' : '0.6';
       linkBtn.title = google.configured
-        ? 'Iniciar sesión con Google Drive'
-        : 'Falta configurar GOOGLE_CLIENT_ID en el servidor';
+        ? 'Iniciar sesión con Google y sincronizar tus datos en la Base de Datos'
+        : 'Falta configurar Supabase / Google OAuth en el servidor';
     }
   }
 }
@@ -1277,33 +1282,33 @@ $('btn-bulk-mvp').addEventListener('click', async () => {
 
 $('btn-reset-mvps').addEventListener('click', () => fetch('/api/mvps/reset', { method: 'POST' }));
 
-// Cuenta de Google Drive Sync + Respaldo JSON + Actualizaciones
+// Cuenta Google + Base de Datos PostgreSQL + Respaldo JSON + Actualizaciones
 $('btn-google-push').addEventListener('click', async () => {
-  $('google-msg').textContent = '⏳ Guardando en Google Drive…';
+  $('google-msg').textContent = '⏳ Guardando en la base de datos…';
   const res = await fetch('/api/google/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mode: 'push' })
   });
   const d = await res.json();
-  $('google-msg').textContent = res.ok ? '✅ Todo guardado en tu cuenta de Google.' : (d.error || 'Error al guardar.');
+  $('google-msg').textContent = res.ok ? '✅ Todos tus MVPs, favoritas y ajustes guardados en la base de datos.' : (d.error || 'Error al guardar.');
 });
 
 $('btn-google-pull').addEventListener('click', async () => {
-  $('google-msg').textContent = '⏳ Restaurando desde Google Drive…';
+  $('google-msg').textContent = '⏳ Cargando desde la base de datos…';
   const res = await fetch('/api/google/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mode: 'pull' })
   });
   const d = await res.json();
-  $('google-msg').textContent = res.ok ? '✅ Configuración y MVPs restaurados de Google.' : (d.error || 'Error al restaurar.');
+  $('google-msg').textContent = res.ok ? '✅ Datos restaurados desde la base de datos.' : (d.error || 'Error al cargar.');
 });
 
 $('btn-google-unlink').addEventListener('click', async () => {
-  if (!window.confirm('¿Desvincular tu cuenta de Google? (Tu respaldo en Drive no se borra)')) return;
+  if (!window.confirm('¿Cerrar sesión de tu cuenta de Google? (Tus datos siguen guardados en la base de datos para cuando vuelvas a entrar)')) return;
   await fetch('/api/google/unlink', { method: 'POST' });
-  $('google-msg').textContent = 'Cuenta de Google desvinculada.';
+  $('google-msg').textContent = 'Sesión cerrada. Tus datos siguen seguros en la base de datos.';
 });
 
 $('btn-export-json').addEventListener('click', () => {
@@ -1345,8 +1350,8 @@ $('btn-hard-reload').addEventListener('click', () => applyCleanUpdate(String(Dat
     openStudio();
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'cloud'));
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === 'cloud'));
-    if (gStatus === 'linked') $('google-msg').textContent = '✅ ¡Cuenta de Google vinculada y respaldo inicial guardado!';
-    else if (gStatus === 'restored') $('google-msg').textContent = '✅ ¡Cuenta vinculada! Se restauraron tus MVPs y configuraciones de Drive.';
+    if (gStatus === 'linked') $('google-msg').textContent = '✅ ¡Sesión iniciada con Google y datos guardados en la Base de Datos!';
+    else if (gStatus === 'restored') $('google-msg').textContent = '✅ ¡Bienvenido de nuevo! Tus MVPs, favoritas y configuraciones se restauraron de la Base de Datos.';
     else if (gErr) $('google-msg').textContent = `⚠ Google: ${gErr}`;
     params.delete('google');
     params.delete('google_error');

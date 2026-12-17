@@ -23,7 +23,7 @@ import {
   getCachedAvatarPath,
   proxyAvatarRequest
 } from './lib/tiktokProfile.js';
-import { GoogleDriveSync } from './lib/googleSync.js';
+import { CloudAccountDB } from './lib/cloudDb.js';
 import { getVersionInfo } from './lib/version.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -38,7 +38,7 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 const versionInfo = getVersionInfo(true);
-const googleSync = new GoogleDriveSync();
+const googleSync = new CloudAccountDB();
 
 app.use(express.json({ limit: '16mb' }));
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three'), {
@@ -768,9 +768,25 @@ app.post('/api/mvps/reset', (_req, res) => {
 });
 
 // =========================================================================
-// VINCULACIÓN CON CUENTA DE GOOGLE (GOOGLE DRIVE APP DATA) + RESPALDO JSON
+// CUENTA DE GOOGLE + BASE DE DATOS EN LA NUBE (SUPABASE POSTGRESQL) + JSON
 // =========================================================================
-app.get('/api/google/status', (req, res) => {
+async function tryAutoRestoreFromCookie(req) {
+  if (googleSync.isLinked() || !googleSync.isDbConfigured()) return false;
+  const cookieProfile = googleSync.readProfileFromCookie(req);
+  if (!cookieProfile?.id) return false;
+  try {
+    const pulled = await googleSync.pullBackup(cookieProfile.id);
+    if (pulled.found && pulled.backup) {
+      applyBackupToState(appState, pulled.backup);
+      broadcastAllState();
+      return true;
+    }
+  } catch { /* noop */ }
+  return false;
+}
+
+app.get('/api/google/status', async (req, res) => {
+  await tryAutoRestoreFromCookie(req);
   const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   const baseUrl = `${proto}://${req.headers['x-forwarded-host'] || req.get('host')}`;
   res.json({ ok: true, google: googleSync.getPublicStatus(baseUrl) });
@@ -791,20 +807,24 @@ app.get('/auth/google/callback', async (req, res) => {
     return res.redirect(`/?google_error=${encodeURIComponent(String(error))}`);
   }
   try {
-    await googleSync.handleCallback(code, state);
-    // Al vincular: si ya existe un respaldo previo en Google Drive, restaurarlo automáticamente; si no, subir el actual!
+    const saved = await googleSync.handleCallback(code, state);
+    googleSync.setSessionCookie(res, saved.profile);
+    // Al iniciar sesión con Google: si ya existen datos guardados en la base de datos PostgreSQL, restaurarlos; si no, guardar los actuales!
     const pulled = await googleSync.pullBackup();
     if (pulled.found && pulled.backup) {
       applyBackupToState(appState, pulled.backup);
       broadcastAllState();
       return res.redirect('/?google=restored');
     } else {
-      await googleSync.pushBackup(buildBackupPayload(appState), () => emitGoogleStatus());
+      const pushed = await googleSync.pushBackup(buildBackupPayload(appState), () => emitGoogleStatus());
+      if (!pushed.ok && !pushed.skipped) {
+        return res.redirect(`/?google_error=${encodeURIComponent(pushed.error || 'No se pudo guardar en la base de datos')}`);
+      }
       emitGoogleStatus();
       return res.redirect('/?google=linked');
     }
   } catch (err) {
-    return res.redirect(`/?google_error=${encodeURIComponent(err.message || 'Error al vincular Google')}`);
+    return res.redirect(`/?google_error=${encodeURIComponent(err.message || 'Error al vincular cuenta de Google')}`);
   }
 });
 
@@ -814,7 +834,7 @@ app.post('/api/google/sync', async (req, res) => {
     if (mode === 'pull') {
       const pulled = await googleSync.pullBackup();
       if (!pulled.found || !pulled.backup) {
-        return res.status(404).json({ ok: false, error: 'Aún no hay un respaldo guardado en tu Google Drive.' });
+        return res.status(404).json({ ok: false, error: 'Aún no hay datos guardados en la base de datos para esta cuenta.' });
       }
       applyBackupToState(appState, pulled.backup);
       broadcastAllState();
@@ -822,7 +842,7 @@ app.post('/api/google/sync', async (req, res) => {
     } else {
       const result = await googleSync.pushBackup(buildBackupPayload(appState), () => emitGoogleStatus());
       if (!result.ok) {
-        return res.status(500).json({ ok: false, error: result.error || 'Error guardando en Google Drive.' });
+        return res.status(500).json({ ok: false, error: result.error || 'Error guardando en la base de datos.' });
       }
       return res.json({ ok: true, mode: 'push', google: googleSync.getPublicStatus() });
     }
@@ -834,6 +854,7 @@ app.post('/api/google/sync', async (req, res) => {
 
 app.post('/api/google/unlink', (_req, res) => {
   googleSync.unlink();
+  googleSync.clearSessionCookie(res);
   emitGoogleStatus();
   res.json({ ok: true, google: googleSync.getPublicStatus() });
 });
@@ -932,10 +953,13 @@ app.get('/control', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'control.html'));
 });
 
-io.on('connection', (socket) => {
+io.on('connection', async (socket) => {
   const host = socket.handshake.headers.host || `localhost:${PORT}`;
   const proto = String(socket.handshake.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
   const baseUrl = `${proto}://${host}`;
+  if (!googleSync.isLinked() && googleSync.isDbConfigured()) {
+    await tryAutoRestoreFromCookie({ headers: socket.handshake.headers });
+  }
   socket.emit('app:version', versionInfo);
   socket.emit('init', {
     version: versionInfo,
@@ -952,13 +976,24 @@ io.on('connection', (socket) => {
 });
 
 server.listen(PORT, '0.0.0.0', async () => {
+  // Si el servidor arrancó limpio (ej. tras dormir Render Free) y hay base de datos conectada, restaurar la cuenta guardada!
+  if (!googleSync.isLinked() && googleSync.isDbConfigured()) {
+    const restored = await googleSync.pullLatestAccountOnBoot();
+    if (restored.found && restored.backup) {
+      applyBackupToState(appState, restored.backup);
+      broadcastAllState();
+      console.log(`[CloudDB] Datos restaurados automáticamente desde Supabase PostgreSQL (${restored.profile?.email || restored.profile?.id})`);
+    }
+  }
+
   const ips = getLocalIPs();
   console.log('\n============================================================');
   console.log(`  TIKTOK CLUB DE FANS MVP v${versionInfo.appVersion} (Build ${versionInfo.assetHash})`);
   console.log('============================================================');
   console.log(`  Web / iPad:        http://localhost:${PORT}`);
   console.log(`  Control remoto:    http://localhost:${PORT}/control`);
-  console.log(`  Google Drive Sync: ${googleSync.isConfigured() ? (googleSync.isLinked() ? 'VINCULADO' : 'LISTO PARA VINCULAR') : 'Opcional (falta GOOGLE_CLIENT_ID en .env)'}`);
+  console.log(`  Base de Datos:     ${googleSync.isDbConfigured() ? 'Supabase PostgreSQL CONECTADA' : 'Pendiente (falta SUPABASE_URL)'}`);
+  console.log(`  Cuenta Google:     ${googleSync.isGoogleConfigured() ? (googleSync.isLinked() ? `ACTIVA (${googleSync.auth?.profile?.email || 'vinculada'})` : 'LISTA PARA INICIAR SESIÓN') : 'Pendiente (falta GOOGLE_CLIENT_ID)'}`);
   if (ips.length > 0) {
     console.log('');
     for (const ip of ips) {

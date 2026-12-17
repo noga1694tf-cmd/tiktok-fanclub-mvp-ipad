@@ -393,11 +393,11 @@
         </div>
       </section>
 
-      <!-- TAB 4: CUENTA GOOGLE, RESPALDO EN LA NUBE Y ACTUALIZACIONES -->
+      <!-- TAB 4: CUENTA GOOGLE + BASE DE DATOS EN LA NUBE (POSTGRESQL) Y ACTUALIZACIONES -->
       <section class="tab-panel" data-panel="cloud">
         <div class="box">
-          <h3>Cuenta de Google (Respaldo Automático)</h3>
-          <p class="small-note">Vincula tu cuenta de Google para guardar automáticamente tus <strong>configuraciones, MVPs, excluidos e historial de donadores</strong> en una carpeta privada de tu Google Drive.</p>
+          <h3>Cuenta Google · Base de Datos en la Nube</h3>
+          <p class="small-note">Inicia sesión con tu cuenta de Google para guardar automáticamente tus <strong>MVPs, animaciones favoritas ❤️, configuraciones de cada modelo e historial</strong> en tu <strong>base de datos PostgreSQL</strong> (sin usar Google Drive ni pedir permisos de archivos).</p>
 
           <div id="google-linked-panel" hidden>
             <div class="google-profile-card">
@@ -405,26 +405,26 @@
               <div class="mvp-row-info">
                 <strong id="google-user-name">Cuenta Google</strong>
                 <span id="google-user-email" class="mvp-row-sub"></span>
-                <span id="google-last-sync" class="mvp-row-sub" style="color:#6ee7b7;">Sincronizado</span>
+                <span id="google-last-sync" class="mvp-row-sub" style="color:#6ee7b7;">Guardado en Base de Datos</span>
               </div>
             </div>
             <div class="btn-row" style="margin-top:8px;">
-              <button id="btn-google-push" class="btn btn-primary btn-sm">☁️ Guardar ahora</button>
-              <button id="btn-google-pull" class="btn btn-ghost btn-sm">⬇️ Restaurar nube</button>
-              <button id="btn-google-unlink" class="btn btn-ghost btn-sm">🔓 Salir</button>
+              <button id="btn-google-push" class="btn btn-primary btn-sm">☁️ Guardar en DB</button>
+              <button id="btn-google-pull" class="btn btn-ghost btn-sm">⬇️ Cargar de DB</button>
+              <button id="btn-google-unlink" class="btn btn-ghost btn-sm">🔓 Cerrar sesión</button>
             </div>
           </div>
 
           <div id="google-unlinked-panel">
             <a id="btn-google-link" href="/auth/google" class="btn btn-google" style="text-decoration:none;">
               <span>G</span>
-              <span>Vincular con cuenta de Google</span>
+              <span>Iniciar sesión con Google</span>
             </a>
             <div id="google-setup-help" hidden style="margin-top:8px;">
               <details class="collapse-box" open>
-                <summary>⚙️ Cómo activar Google Drive gratis (2 minutos)</summary>
-                <p class="small-note" style="margin-bottom:6px;">En <strong>Google Cloud Console → APIs y servicios → Credenciales</strong> crea un ID de cliente OAuth 2.0 (Aplicación web), activa <strong>Google Drive API</strong>, añade esta URI de redirección y coloca <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en tu archivo <code>.env</code> (o en Render):</p>
-                <code id="google-callback-uri" class="code-chip">http://localhost:3000/auth/google/callback</code>
+                <summary>⚙️ Estado de Base de Datos y Google Auth</summary>
+                <p id="google-setup-detail" class="small-note" style="margin-bottom:6px;">Conecta <strong>Supabase PostgreSQL</strong> (<code>SUPABASE_URL</code> + <code>SUPABASE_SERVICE_ROLE_KEY</code>) y <strong>Google OAuth</strong> (<code>GOOGLE_CLIENT_ID</code> + <code>GOOGLE_CLIENT_SECRET</code>) con esta URI de redirección:</p>
+                <code id="google-callback-uri" class="code-chip">https://tiktok-fanclub-mvp-ipad.onrender.com/auth/google/callback</code>
               </details>
             </div>
           </div>

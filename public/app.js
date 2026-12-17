@@ -794,7 +794,8 @@ function renderMvpManagerList() {
   }
   box.innerHTML = mvps
     .map((m, idx) => {
-      const initial = escapeHtml((m.nickname || m.username || 'M').trim().charAt(0).toUpperCase());
+      const firstChar = Array.from((m.nickname || m.username || 'M').trim())[0] || 'M';
+      const initial = escapeHtml(firstChar.toUpperCase());
       const src = m.source || (String(m.id || '').startsWith('live-') ? 'live' : 'manual');
       const srcBadge =
         src === 'live'
@@ -820,7 +821,8 @@ function renderMvpManagerList() {
         <div class="btn-row" style="align-items:center; flex-wrap:nowrap; gap:4px;">
           <button class="mvp-lvl-tag mvp-lvl-edit" data-id="${escapeHtml(m.id)}" data-lvl="${m.level}" title="Cambiar nivel" style="border:none; cursor:pointer; color:#fff;">Nv.${m.level}</button>
           <button class="btn btn-ghost btn-sm mvp-view-btn" data-idx="${idx}" title="Ver ahora">👁</button>
-          ${m.username ? `<button class="btn btn-ghost btn-sm mvp-refresh-btn" data-id="${escapeHtml(m.id)}" title="Actualizar foto desde TikTok">🔄</button>` : ''}
+          <button class="btn btn-ghost btn-sm mvp-photo-btn" data-id="${escapeHtml(m.id)}" title="Subir o cambiar foto manualmente (ideal si la cuenta es privada)">📷</button>
+          ${m.username ? `<button class="btn btn-ghost btn-sm mvp-refresh-btn" data-id="${escapeHtml(m.id)}" title="Reintentar leer foto desde TikTok">🔄</button>` : ''}
           <button class="btn btn-ghost btn-sm mvp-del-btn" data-id="${escapeHtml(m.id)}" title="Eliminar y excluir">✕</button>
         </div>
       </div>
@@ -833,6 +835,37 @@ function renderMvpManagerList() {
       if (isInterrupting) return;
       showMvpAt(Number(btn.dataset.idx), true);
       scheduleNextMvp();
+    });
+  });
+  box.querySelectorAll('.mvp-photo-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mvpId = btn.dataset.id;
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'image/*';
+      picker.onchange = async (ev) => {
+        const file = ev.target.files?.[0];
+        if (!file) return;
+        const msgEl = $('mvp-add-msg');
+        if (msgEl) msgEl.textContent = '⏳ Procesando y guardando foto en la base de datos…';
+        try {
+          const dataUrl = await compressAvatarFileToJpeg(file, 320);
+          const res = await fetch(`/api/mvps/${encodeURIComponent(mvpId)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ avatarDataUrl: dataUrl })
+          });
+          const d = await res.json();
+          if (msgEl) {
+            msgEl.textContent = res.ok
+              ? '✅ Foto guardada manualmente (sincronizada con la base de datos).'
+              : `⚠ ${d.error || 'No se pudo subir la foto.'}`;
+          }
+        } catch {
+          if (msgEl) msgEl.textContent = '❌ No se pudo leer esa imagen.';
+        }
+      };
+      picker.click();
     });
   });
   box.querySelectorAll('.mvp-lvl-edit').forEach((btn) => {
@@ -851,17 +884,48 @@ function renderMvpManagerList() {
   box.querySelectorAll('.mvp-refresh-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       btn.textContent = '…';
-      await fetch(`/api/mvps/${encodeURIComponent(btn.dataset.id)}`, {
+      const res = await fetch(`/api/mvps/${encodeURIComponent(btn.dataset.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshAvatar: true })
       });
+      const d = await res.json().catch(() => ({}));
+      const msgEl = $('mvp-add-msg');
+      if (msgEl && d.refreshInfo) {
+        msgEl.textContent = d.refreshInfo.hasPhoto
+          ? '✅ Foto de TikTok actualizada.'
+          : '⚠ TikTok no expuso foto pública (cuenta privada o @usuario distinto). Puedes subirla con 📷 o se actualizará sola al entrar al LIVE.';
+      }
     });
   });
   box.querySelectorAll('.mvp-del-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       await fetch(`/api/mvps/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
     });
+  });
+}
+
+function compressAvatarFileToJpeg(file, size = 320) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) * 0.5;
+        const sy = (img.height - minSide) * 0.5;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(c.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
   });
 }
 
@@ -1891,21 +1955,24 @@ function syncTechnoVisualState(active, restartAudio = false) {
   }
 }
 
+let technoToggleLock = false;
 async function setTechnoModeRemote(active, source = 'studio') {
+  if (technoToggleLock) return;
+  technoToggleLock = true;
   localUnlocked = true;
   sound.unlock();
-  // Arrancar/detener el audio directamente dentro del gesto del usuario para desbloquear Safari/iPad al instante!
-  if (active) {
-    ravePlayer.setVolume(Number(config.technoVolume ?? 0.75));
-    ravePlayer.play(true);
-  } else {
-    ravePlayer.stop();
+  const next = Boolean(active);
+  config.technoMode = next;
+  syncTechnoVisualState(next, next);
+  try {
+    await fetch('/api/live/techno', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: next, source, triggerHeroCard: next })
+    });
+  } finally {
+    setTimeout(() => { technoToggleLock = false; }, 350);
   }
-  await fetch('/api/live/techno', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ active: Boolean(active), source, triggerHeroCard: Boolean(active) })
-  });
 }
 
 if ($('btn-techno-toggle')) {

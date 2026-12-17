@@ -829,7 +829,7 @@ async function addOrUpdateManualMvp({ username, level, nickname = '', clubName =
     ? appState.mvps.findIndex((m) => sanitizeHandle(m.username).toLowerCase() === cleanHandle.toLowerCase())
     : -1;
 
-  const finalNickname = (customNick || profile.nickname || cleanHandle).slice(0, 32);
+  const finalNickname = Array.from(customNick || profile.nickname || cleanHandle).slice(0, 40).join('');
   const entry = {
     id: existingIdx >= 0 ? appState.mvps[existingIdx].id : `mvp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     nickname: finalNickname,
@@ -900,14 +900,17 @@ app.post('/api/mvps/bulk', async (req, res) => {
   }
 
   const added = [];
-  // Procesar en bloques de 4 en paralelo para ser rápido sin saturar TikTok
-  for (let i = 0; i < parsed.length; i += 4) {
-    const chunk = parsed.slice(i, i + 4);
+  // Procesar en bloques de 2 con pausa suave de 250ms para que TikTok no rechace ráfagas
+  for (let i = 0; i < parsed.length; i += 2) {
+    const chunk = parsed.slice(i, i + 2);
     const results = await Promise.all(
       chunk.map((item) => addOrUpdateManualMvp(item).catch(() => null))
     );
     for (const r of results) {
       if (r) added.push(r);
+    }
+    if (i + 2 < parsed.length) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
     }
   }
 
@@ -928,19 +931,31 @@ app.patch('/api/mvps/:id', async (req, res) => {
   if (idx < 0) return res.status(404).json({ ok: false, error: 'MVP no encontrado.' });
 
   const target = appState.mvps[idx];
-  const { level, nickname, refreshAvatar } = req.body || {};
+  const { level, nickname, username, refreshAvatar, avatarDataUrl } = req.body || {};
+  let refreshInfo = null;
 
   if (level !== undefined) {
     target.level = Math.max(1, Math.min(50, parseInt(level, 10) || target.level));
   }
   if (typeof nickname === 'string' && nickname.trim()) {
-    target.nickname = nickname.trim().slice(0, 32);
+    target.nickname = Array.from(nickname.trim()).slice(0, 40).join('');
+  }
+  if (typeof username === 'string' && username.trim()) {
+    target.username = sanitizeHandle(username);
+  }
+  if (typeof avatarDataUrl === 'string' && avatarDataUrl.startsWith('data:image/')) {
+    if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(avatarDataUrl) && avatarDataUrl.length < 220000) {
+      target.avatarUrl = avatarDataUrl;
+    } else {
+      return res.status(400).json({ ok: false, error: 'Foto demasiado pesada o formato inválido.' });
+    }
   }
   if (refreshAvatar && target.username) {
     const profile = await lookupTikTokProfile(target.username);
+    refreshInfo = { found: profile.found, hasPhoto: Boolean(profile.avatarUrl), reason: profile.reason || '' };
     if (profile.avatarUrl) target.avatarUrl = profile.avatarUrl;
     if (!nickname && profile.found && profile.nickname && target.nickname === target.username) {
-      target.nickname = profile.nickname.slice(0, 32);
+      target.nickname = Array.from(profile.nickname).slice(0, 40).join('');
     }
   }
   target.updatedAt = new Date().toISOString();
@@ -948,7 +963,7 @@ app.patch('/api/mvps/:id', async (req, res) => {
   appState.mvps.sort((a, b) => b.level - a.level);
   persistAndSync();
   io.emit('mvps:update', appState.mvps);
-  res.json({ ok: true, entry: target, mvps: appState.mvps });
+  res.json({ ok: true, entry: target, refreshInfo, mvps: appState.mvps });
 });
 
 app.delete('/api/mvps/:id', (req, res) => {

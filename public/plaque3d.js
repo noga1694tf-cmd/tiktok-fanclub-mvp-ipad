@@ -2233,14 +2233,276 @@ export class BlenderPlaqueEngine {
       obj.traverse((ch) => {
         if (ch.geometry) ch.geometry.dispose();
         if (ch.material) {
-          if (Array.isArray(ch.material)) ch.material.forEach((m) => m.dispose());
-          else ch.material.dispose();
+          const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+          for (const m of mats) {
+            if (m.map && m.map.userData?.disposeOnClear) {
+              m.map.dispose();
+            }
+            m.dispose();
+          }
         }
       });
     }
     this.avatarGroup = null;
     this.nameGroup = null;
     this.levelGroup = null;
+  }
+
+  splitGraphemes(str) {
+    const s = String(str || '');
+    if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+      if (!this._graphemeSegmenter) {
+        this._graphemeSegmenter = new Intl.Segmenter('es', { granularity: 'grapheme' });
+      }
+      return Array.from(this._graphemeSegmenter.segment(s), (seg) => seg.segment);
+    }
+    return Array.from(s);
+  }
+
+  cleanDisplayString(raw, maxGraphemes = 30) {
+    // Limpiar caracteres invisibles basura (ZWSP, BOM, combinador vacío) preservando ZWJ dentro de emojis compuestos
+    const cleaned = String(raw || '')
+      .replace(/[\u200B\u200C\uFEFF\u2060\u034F\u061C\u115F\u1160\u3164]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const g = this.splitGraphemes(cleaned);
+    return g.slice(0, maxGraphemes).join('');
+  }
+
+  isEmojiGrapheme(g) {
+    if (!g) return false;
+    try {
+      return /\p{Extended_Pictographic}/u.test(g);
+    } catch {
+      return /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(g);
+    }
+  }
+
+  fontHasAllGlyphs(font, str) {
+    const glyphs = font?.data?.glyphs;
+    if (!glyphs) return false;
+    for (const ch of Array.from(String(str || ''))) {
+      if (/\s/.test(ch)) continue;
+      try {
+        if (/\p{M}|\p{Extended_Pictographic}/u.test(ch)) return false;
+      } catch {
+        if (ch.codePointAt(0) > 0x024F) return false;
+      }
+      if (ch === '\uFE0E' || ch === '\uFE0F' || ch === '\u200D') return false;
+      if (!Object.prototype.hasOwnProperty.call(glyphs, ch)) return false;
+    }
+    return true;
+  }
+
+  resolveCssFontFamily(fontKey) {
+    const k = String(fontKey || 'Cinzel').replace(/\s+/g, '');
+    if (k === 'Orbitron') return 'Orbitron';
+    if (k === 'BebasNeue') return 'Bebas Neue';
+    if (k === 'Montserrat') return 'Montserrat';
+    if (k === 'PlayfairDisplay') return 'Playfair Display';
+    return 'Cinzel';
+  }
+
+  /**
+   * Renderizador 3D extruido multicapa para nombres/subtítulos con Emojis a color (🍁🦈🐉💜🦋⚡)
+   * y caracteres Unicode especiales de TikTok (C̶a̶m̶a̶r̶o̶n̶, Ҝ卂尺iTㄖㄥ, japonés, coreano, cirílico, símbolos).
+   * Garantiza 0 símbolos "?" y respeta los planos de rotoscopia 3D del nameplate!
+   */
+  createRich3DTextGroup(lines, {
+    fontFamily = 'Cinzel',
+    textFinish = 'auto',
+    baseColor = '#ffffff',
+    pal,
+    accentSource,
+    safeW,
+    targetH,
+    depth = 0.042,
+    isSubtitle = false
+  }) {
+    const cleanLines = (Array.isArray(lines) ? lines : [String(lines || '')]).filter(Boolean);
+    if (cleanLines.length === 0) return new THREE.Group();
+
+    const cssFont = this.resolveCssFontFamily(fontFamily);
+    const fontStack = `'${cssFont}', 'Montserrat', 'Segoe UI', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Hiragino Sans', 'Meiryo', sans-serif`;
+    const basePx = isSubtitle ? 92 : (cleanLines.length > 1 ? 108 : 138);
+    const lineGapPx = Math.round(basePx * 0.24);
+    const padX = 56;
+    const padY = 44;
+
+    const measureCanvas = document.createElement('canvas');
+    const mctx = measureCanvas.getContext('2d');
+    mctx.font = `900 ${basePx}px ${fontStack}`;
+
+    const lineWidths = cleanLines.map((ln) => Math.max(40, Math.ceil(mctx.measureText(ln).width)));
+    const contentW = Math.max(...lineWidths);
+    const contentH = cleanLines.length * basePx + (cleanLines.length - 1) * lineGapPx;
+
+    const cw = Math.min(2048, Math.max(256, contentW + padX * 2));
+    const ch = Math.min(1024, Math.max(160, contentH + padY * 2));
+
+    // Escala horizontal suave si el texto es muy largo para que quepa nítido dentro del canvas
+    const drawScale = contentW + padX * 2 > cw ? (cw - padX * 2) / contentW : 1.0;
+    const finalPx = Math.max(36, Math.round(basePx * drawScale));
+    const finalGap = Math.round(finalPx * 0.24);
+    const totalDrawH = cleanLines.length * finalPx + (cleanLines.length - 1) * finalGap;
+
+    const makeCanvas = () => {
+      const c = document.createElement('canvas');
+      c.width = cw;
+      c.height = ch;
+      return c;
+    };
+
+    const frontCanvas = makeCanvas();
+    const fctx = frontCanvas.getContext('2d');
+    const sideCanvas = makeCanvas();
+    const sctx = sideCanvas.getContext('2d');
+
+    const drawStyledLines = (ctx, isSideLayer) => {
+      ctx.clearRect(0, 0, cw, ch);
+      ctx.font = `900 ${finalPx}px ${fontStack}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+
+      const startY = (ch - totalDrawH) * 0.5 + finalPx * 0.5;
+      for (let li = 0; li < cleanLines.length; li++) {
+        const line = cleanLines[li];
+        const y = startY + li * (finalPx + finalGap);
+        const graphemes = this.splitGraphemes(line);
+        const totalLineW = ctx.measureText(line).width;
+        let curX = (cw - totalLineW) * 0.5;
+
+        // Gradiente metálico / holográfico para las letras frontales (o metal oscuro para los lados extruidos 3D)
+        let fillStyle;
+        if (isSideLayer) {
+          fillStyle = isSubtitle ? '#1e293b' : '#263248';
+        } else if (isSubtitle) {
+          const g = ctx.createLinearGradient(0, y - finalPx * 0.55, 0, y + finalPx * 0.55);
+          g.addColorStop(0, '#f8fafc');
+          g.addColorStop(0.55, '#cbd5e1');
+          g.addColorStop(1, accentSource || pal?.c1 || '#67e8f9');
+          fillStyle = g;
+        } else if (textFinish === 'gold') {
+          const g = ctx.createLinearGradient(0, y - finalPx * 0.55, 0, y + finalPx * 0.55);
+          g.addColorStop(0, '#fff7cc');
+          g.addColorStop(0.35, '#facc15');
+          g.addColorStop(0.75, '#d97706');
+          g.addColorStop(1, '#fef08a');
+          fillStyle = g;
+        } else if (textFinish === 'holo') {
+          const g = ctx.createLinearGradient(curX, y - finalPx * 0.4, curX + totalLineW, y + finalPx * 0.4);
+          g.addColorStop(0, '#a5f3fc');
+          g.addColorStop(0.35, '#f5d0fe');
+          g.addColorStop(0.68, '#fef08a');
+          g.addColorStop(1, '#67e8f9');
+          fillStyle = g;
+        } else if (textFinish === 'custom') {
+          fillStyle = baseColor || '#ffffff';
+        } else {
+          // 'auto' o 'chrome': metal cepillado luminoso con acento del nivel
+          const g = ctx.createLinearGradient(0, y - finalPx * 0.55, 0, y + finalPx * 0.55);
+          g.addColorStop(0, '#ffffff');
+          g.addColorStop(0.45, '#e2e8f0');
+          g.addColorStop(0.82, pal?.metal || '#cbd5e1');
+          g.addColorStop(1, '#94a3b8');
+          fillStyle = g;
+        }
+
+        // Borde biselado oscuro para máximo contraste en cámara
+        if (!isSideLayer) {
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = Math.max(4, finalPx * 0.08);
+          ctx.strokeStyle = 'rgba(5, 8, 20, 0.88)';
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+          ctx.shadowBlur = Math.max(6, finalPx * 0.12);
+          ctx.shadowOffsetY = Math.max(2, finalPx * 0.04);
+        }
+
+        for (const g of graphemes) {
+          const gw = ctx.measureText(g).width;
+          const isEmoji = this.isEmojiGrapheme(g);
+
+          if (isSideLayer) {
+            // En capas de extrusión trasera: solo dibujar volumen oscuro detrás de letras (los emojis llevan silueta suave)
+            if (!isEmoji) {
+              ctx.fillStyle = fillStyle;
+              ctx.fillText(g, curX, y);
+            }
+          } else if (isEmoji) {
+            // EMOJIS SIEMPRE A COLOR REAL (sin teñirlos ni convertirlos en ?)
+            ctx.save();
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+            ctx.shadowBlur = Math.max(8, finalPx * 0.14);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(g, curX, y);
+            ctx.restore();
+          } else {
+            ctx.strokeText(g, curX, y);
+            ctx.fillStyle = fillStyle;
+            ctx.fillText(g, curX, y);
+          }
+          curX += gw;
+        }
+      }
+    };
+
+    drawStyledLines(fctx, false);
+    drawStyledLines(sctx, true);
+
+    const frontTex = new THREE.CanvasTexture(frontCanvas);
+    frontTex.colorSpace = THREE.SRGBColorSpace;
+    frontTex.anisotropy = 8;
+    frontTex.userData = { disposeOnClear: true };
+
+    const sideTex = new THREE.CanvasTexture(sideCanvas);
+    sideTex.colorSpace = THREE.SRGBColorSpace;
+    sideTex.anisotropy = 4;
+    sideTex.userData = { disposeOnClear: true };
+
+    // Escala exacta en unidades 3D respetando el ancho y alto seguro del nameplate
+    const aspect = cw / ch;
+    let worldW = safeW * 1.03;
+    let worldH = worldW / aspect;
+    if (worldH > targetH * 1.18) {
+      worldH = targetH * 1.18;
+      worldW = worldH * aspect;
+    }
+
+    const group = new THREE.Group();
+    const planeGeo = new THREE.PlaneGeometry(worldW, worldH);
+
+    // 6 capas traseras de extrusión metálica 3D real (profundidad z = 0 .. depth * 0.85)
+    const sideMat = new THREE.MeshStandardMaterial({
+      map: sideTex,
+      transparent: true,
+      alphaTest: 0.08,
+      metalness: 0.45,
+      roughness: 0.55,
+      clippingPlanes: this.clipPlanes,
+      depthWrite: false
+    });
+    const layers = isSubtitle ? 3 : 6;
+    for (let i = 0; i < layers; i++) {
+      const m = new THREE.Mesh(planeGeo, sideMat);
+      m.position.z = (depth * 0.82 * i) / Math.max(1, layers);
+      m.renderOrder = 6;
+      group.add(m);
+    }
+
+    // Capa frontal nítida con reflejo metálico y emojis en color real 100% fiel
+    const frontMat = new THREE.MeshBasicMaterial({
+      map: frontTex,
+      transparent: true,
+      alphaTest: 0.04,
+      clippingPlanes: this.clipPlanes,
+      toneMapped: false
+    });
+    const frontMesh = new THREE.Mesh(planeGeo, frontMat);
+    frontMesh.position.z = depth;
+    frontMesh.renderOrder = 7;
+    group.add(frontMesh);
+
+    return group;
   }
 
   updateRotoscopeClipPlanes() {
@@ -2438,7 +2700,8 @@ export class BlenderPlaqueEngine {
     if (config.showAvatar) {
       const av = sockets.avatar;
       const avRadius = av.radius3d * (isCapsule ? 0.96 : 0.94);
-      const initial = (person.nickname || person.username || 'M').trim().charAt(0).toUpperCase();
+      const firstG = this.splitGraphemes((person.nickname || person.username || 'M').trim())[0] || 'M';
+      const initial = this.isEmojiGrapheme(firstG) ? firstG : firstG.toUpperCase();
       let avTex = this.buildFallbackAvatarTexture(initial, pal, accentSource);
       let isRealPhoto = false;
 
@@ -2472,9 +2735,12 @@ export class BlenderPlaqueEngine {
       this.avatarGroup.add(avMesh);
     }
 
-    // 2. NOMBRE EN LETRAS 3D EXTRUIDAS CON AUTO-AJUSTE INTELIGENTE (1 o 2 líneas para nombres largos, 0 cortes!)
+    // 2. NOMBRE EN LETRAS 3D EXTRUIDAS CON SOPORTE TOTAL DE EMOJIS A COLOR + UNICODE TIKTOK (0 SÍMBOLOS "?")
     const nm = sockets.nameplate;
-    const rawName = (person.nickname || person.username || 'MVP FAN').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 32);
+    const rawOriginal = this.cleanDisplayString(person.nickname || person.username || 'MVP FAN', 30) || 'MVP FAN';
+    const rawUpper = rawOriginal.toUpperCase();
+    const canUseGeoName = this.fontHasAllGlyphs(font, rawUpper);
+    const rawName = canUseGeoName ? rawUpper : rawOriginal;
     const textDepth = Math.max(0.015, Math.min(0.095, Number(config.textDepth ?? 0.042)));
     const userTextScale = Number(config.textScale ?? 1.0);
     const showHandle = Boolean(person.subtitle || (config.showHandle && person.username));
@@ -2519,10 +2785,10 @@ export class BlenderPlaqueEngine {
       return { geo, gw, gh };
     };
 
-    // Buscar división óptima en 2 líneas si el nombre es largo (>= 13 caracteres)
+    // Buscar división óptima en 2 líneas respetando grapheme clusters (sin cortar emojis ni combinadores!)
     const splitTwoLines = (text) => {
-      if (text.length < 13) return null;
-      const tokens = text.split(/(\s+|[_.\-]+)/).filter((t) => t.length > 0);
+      const gList = this.splitGraphemes(text);
+      if (gList.length < 13) return null;
       const words = text.split(/\s+/).filter(Boolean);
       if (words.length >= 2) {
         let best = null;
@@ -2530,7 +2796,9 @@ export class BlenderPlaqueEngine {
         for (let i = 1; i < words.length; i++) {
           const l1 = words.slice(0, i).join(' ');
           const l2 = words.slice(i).join(' ');
-          const score = Math.max(l1.length, l2.length) + Math.abs(l1.length - l2.length) * 0.35;
+          const l1Len = this.splitGraphemes(l1).length;
+          const l2Len = this.splitGraphemes(l2).length;
+          const score = Math.max(l1Len, l2Len) + Math.abs(l1Len - l2Len) * 0.35;
           if (score < bestScore) {
             bestScore = score;
             best = [l1, l2];
@@ -2538,7 +2806,6 @@ export class BlenderPlaqueEngine {
         }
         return best;
       }
-      // Si es un handle muy largo con guiones bajos o puntos (ej. SUPER_CREADOR_DIAMANTE)
       const sepParts = text.split(/([_.\-])/).filter(Boolean);
       if (sepParts.length >= 3) {
         let best = null;
@@ -2547,7 +2814,9 @@ export class BlenderPlaqueEngine {
           const l1 = sepParts.slice(0, i).join('');
           const l2 = sepParts.slice(i).join('');
           if (!l1 || !l2) continue;
-          const score = Math.max(l1.length, l2.length) + Math.abs(l1.length - l2.length) * 0.35;
+          const l1Len = this.splitGraphemes(l1).length;
+          const l2Len = this.splitGraphemes(l2).length;
+          const score = Math.max(l1Len, l2Len) + Math.abs(l1Len - l2Len) * 0.35;
           if (score < bestScore) {
             bestScore = score;
             best = [l1, l2];
@@ -2555,101 +2824,141 @@ export class BlenderPlaqueEngine {
         }
         if (best) return best;
       }
-      // Si es una sola palabra gigantesca (>= 18 caracteres sin espacios), dividir al centro
-      if (text.length >= 18 && tokens.length <= 1) {
-        const mid = Math.ceil(text.length / 2);
-        return [text.slice(0, mid), text.slice(mid)];
+      if (gList.length >= 18) {
+        const mid = Math.ceil(gList.length / 2);
+        return [gList.slice(0, mid).join(''), gList.slice(mid).join('')];
       }
       return null;
     };
 
-    const single = buildTextMetrics(rawName);
-    const singleTargetH = showHandle ? maxH * 0.50 : maxH * 0.64;
-    const fit1 = Math.min(safeW / single.gw, singleTargetH / single.gh);
-
     let usedTwoLines = false;
-    const candidatePair = splitTwoLines(rawName);
-    if (candidatePair) {
-      const m1 = buildTextMetrics(candidatePair[0]);
-      const m2 = buildTextMetrics(candidatePair[1]);
-      const pairMaxW = Math.max(m1.gw, m2.gw);
-      const lineGap = Math.max(m1.gh, m2.gh) * 0.26;
-      const pairTotalH = m1.gh + m2.gh + lineGap;
-      const twoTargetH = showHandle ? maxH * 0.64 : maxH * 0.80;
-      const fit2 = Math.min((safeW * 0.96) / pairMaxW, twoTargetH / pairTotalH);
+    if (!canUseGeoName) {
+      // MODO 3D HÍBRIDO CON EMOJIS A COLOR + UNICODE TIKTOK (ej. 🍁🦈🐉C̶a̶m̶a̶r̶o̶n̶🐉🧿🍀, Ҝ卂尺iTㄖㄥ 🍁 💜, Hasz 🦋🍁)
+      const gCount = this.splitGraphemes(rawName).length;
+      const pair = gCount >= 16 ? splitTwoLines(rawName) : null;
+      const linesToDraw = pair || [rawName];
+      usedTwoLines = linesToDraw.length > 1;
+      const richTargetH = showHandle
+        ? maxH * (usedTwoLines ? 0.66 : 0.56)
+        : maxH * (usedTwoLines ? 0.82 : 0.72);
+      const richGroup = this.createRich3DTextGroup(linesToDraw, {
+        fontFamily: config.fontFamily || 'Cinzel',
+        textFinish: config.textFinish || 'auto',
+        baseColor: config.nameColor || '#ffffff',
+        pal,
+        accentSource,
+        safeW: safeW * Math.min(1.06, 0.96 + (userTextScale - 1.0) * 0.25),
+        targetH: richTargetH * Math.min(1.12, Math.max(0.85, userTextScale)),
+        depth: textDepth,
+        isSubtitle: false
+      });
+      const nameOffsetY = showHandle ? nm.height3d * (usedTwoLines ? 0.11 : 0.14) : 0;
+      richGroup.position.set(nm.x3d, nm.y3d + nameOffsetY, nameZ);
+      this.nameGroup.add(richGroup);
+    } else {
+      const single = buildTextMetrics(rawName);
+      const singleTargetH = showHandle ? maxH * 0.50 : maxH * 0.64;
+      const fit1 = Math.min(safeW / single.gw, singleTargetH / single.gh);
 
-      // Usar 2 líneas solo si resultan notablemente más grandes y legibles que 1 sola línea
-      if (fit2 > fit1 * 1.14) {
-        usedTwoLines = true;
-        single.geo.dispose();
-        const finalScale = Math.min((safeW * 0.96) / pairMaxW, (twoTargetH * 1.08) / pairTotalH, fit2 * userTextScale);
-        const centerY = nm.y3d + (showHandle ? nm.height3d * 0.11 : 0);
-        const halfShift = ((m1.gh + m2.gh) * 0.25 + lineGap * 0.5) * finalScale;
+      const candidatePair = splitTwoLines(rawName);
+      if (candidatePair) {
+        const m1 = buildTextMetrics(candidatePair[0]);
+        const m2 = buildTextMetrics(candidatePair[1]);
+        const pairMaxW = Math.max(m1.gw, m2.gw);
+        const lineGap = Math.max(m1.gh, m2.gh) * 0.26;
+        const pairTotalH = m1.gh + m2.gh + lineGap;
+        const twoTargetH = showHandle ? maxH * 0.64 : maxH * 0.80;
+        const fit2 = Math.min((safeW * 0.96) / pairMaxW, twoTargetH / pairTotalH);
 
-        const mesh1 = new THREE.Mesh(m1.geo, nameMat);
-        mesh1.scale.set(finalScale, finalScale, finalScale);
-        mesh1.position.set(nm.x3d, centerY + halfShift, nameZ);
-        this.nameGroup.add(mesh1);
+        if (fit2 > fit1 * 1.14) {
+          usedTwoLines = true;
+          single.geo.dispose();
+          const finalScale = Math.min((safeW * 0.96) / pairMaxW, (twoTargetH * 1.08) / pairTotalH, fit2 * userTextScale);
+          const centerY = nm.y3d + (showHandle ? nm.height3d * 0.11 : 0);
+          const halfShift = ((m1.gh + m2.gh) * 0.25 + lineGap * 0.5) * finalScale;
 
-        const mesh2 = new THREE.Mesh(m2.geo, nameMat);
-        mesh2.scale.set(finalScale, finalScale, finalScale);
-        mesh2.position.set(nm.x3d, centerY - halfShift, nameZ);
-        this.nameGroup.add(mesh2);
-      } else {
-        m1.geo.dispose();
-        m2.geo.dispose();
+          const mesh1 = new THREE.Mesh(m1.geo, nameMat);
+          mesh1.scale.set(finalScale, finalScale, finalScale);
+          mesh1.position.set(nm.x3d, centerY + halfShift, nameZ);
+          this.nameGroup.add(mesh1);
+
+          const mesh2 = new THREE.Mesh(m2.geo, nameMat);
+          mesh2.scale.set(finalScale, finalScale, finalScale);
+          mesh2.position.set(nm.x3d, centerY - halfShift, nameZ);
+          this.nameGroup.add(mesh2);
+        } else {
+          m1.geo.dispose();
+          m2.geo.dispose();
+        }
       }
-    }
 
-    if (!usedTwoLines) {
-      // Tope estricto al ancho seguro del hexágono: aunque el usuario suba el tamaño, nunca se corta ni se sale!
-      const finalScale = Math.min(safeW / single.gw, (singleTargetH * 1.15) / single.gh, fit1 * userTextScale);
-      const nameMesh = new THREE.Mesh(single.geo, nameMat);
-      nameMesh.scale.set(finalScale, finalScale, finalScale);
-      const nameOffsetY = showHandle ? nm.height3d * 0.14 : 0;
-      nameMesh.position.set(nm.x3d, nm.y3d + nameOffsetY, nameZ);
-      this.nameGroup.add(nameMesh);
+      if (!usedTwoLines) {
+        const finalScale = Math.min(safeW / single.gw, (singleTargetH * 1.15) / single.gh, fit1 * userTextScale);
+        const nameMesh = new THREE.Mesh(single.geo, nameMat);
+        nameMesh.scale.set(finalScale, finalScale, finalScale);
+        const nameOffsetY = showHandle ? nm.height3d * 0.14 : 0;
+        nameMesh.position.set(nm.x3d, nm.y3d + nameOffsetY, nameZ);
+        this.nameGroup.add(nameMesh);
+      }
     }
 
     if (showHandle) {
       const handleStr = person.subtitle
-        ? String(person.subtitle).toUpperCase().slice(0, 28)
-        : `@${String(person.username).replace(/^@/, '').slice(0, 28)}`;
-      const hGeo = new TextGeometry(handleStr, {
-        font,
-        size: 0.12,
-        depth: Math.max(0.012, textDepth * 0.45),
-        curveSegments: 5,
-        bevelEnabled: true,
-        bevelThickness: 0.004,
-        bevelSize: 0.002,
-        bevelSegments: 2
-      });
-      hGeo.computeBoundingBox();
-      const hbb = hGeo.boundingBox;
-      const hgw = Math.max(0.01, hbb.max.x - hbb.min.x);
-      const hgh = Math.max(0.01, hbb.max.y - hbb.min.y);
-      hGeo.translate(-(hbb.min.x + hgw * 0.5), -(hbb.min.y + hgh * 0.5), 0);
+        ? this.cleanDisplayString(person.subtitle, 28)
+        : `@${this.cleanDisplayString(String(person.username || '').replace(/^@/, ''), 28)}`;
+      const hSafeW = nm.width3d * 0.68;
+      const hMaxH = maxH * (usedTwoLines ? 0.19 : 0.23);
 
-      const hSafeW = nm.width3d * 0.64;
-      const hMaxH = maxH * (usedTwoLines ? 0.17 : 0.21);
-      const hFit = Math.min(hSafeW / hgw, hMaxH / hgh);
-      const hMat = this.applyHoloTextShader(
-        new THREE.MeshPhysicalMaterial({
-          clippingPlanes: this.clipPlanes,
-          color: 0xcbd5e1,
-          emissive: c1,
-          emissiveIntensity: 0.08,
-          metalness: 0.36,
-          roughness: 0.48,
-          clearcoat: 0.0,
-          envMapIntensity: 0.20
-        })
-      );
-      const hMesh = new THREE.Mesh(hGeo, hMat);
-      hMesh.scale.set(hFit, hFit, hFit);
-      hMesh.position.set(nm.x3d, nm.y3d - nm.height3d * (usedTwoLines ? 0.32 : 0.26), nameZ);
-      this.nameGroup.add(hMesh);
+      if (!this.fontHasAllGlyphs(font, handleStr)) {
+        // Subtítulo con emojis (ej. ⚡ MODO TECNO · RAVE ⚡) -> renderizado 3D a color sin "?"!
+        const subGroup = this.createRich3DTextGroup([handleStr], {
+          fontFamily: config.fontFamily || 'Cinzel',
+          textFinish: 'chrome',
+          baseColor: '#cbd5e1',
+          pal,
+          accentSource,
+          safeW: hSafeW,
+          targetH: hMaxH * 1.15,
+          depth: Math.max(0.012, textDepth * 0.45),
+          isSubtitle: true
+        });
+        subGroup.position.set(nm.x3d, nm.y3d - nm.height3d * (usedTwoLines ? 0.32 : 0.26), nameZ);
+        this.nameGroup.add(subGroup);
+      } else {
+        const hGeo = new TextGeometry(handleStr, {
+          font,
+          size: 0.12,
+          depth: Math.max(0.012, textDepth * 0.45),
+          curveSegments: 5,
+          bevelEnabled: true,
+          bevelThickness: 0.004,
+          bevelSize: 0.002,
+          bevelSegments: 2
+        });
+        hGeo.computeBoundingBox();
+        const hbb = hGeo.boundingBox;
+        const hgw = Math.max(0.01, hbb.max.x - hbb.min.x);
+        const hgh = Math.max(0.01, hbb.max.y - hbb.min.y);
+        hGeo.translate(-(hbb.min.x + hgw * 0.5), -(hbb.min.y + hgh * 0.5), 0);
+
+        const hFit = Math.min((nm.width3d * 0.64) / hgw, (maxH * (usedTwoLines ? 0.17 : 0.21)) / hgh);
+        const hMat = this.applyHoloTextShader(
+          new THREE.MeshPhysicalMaterial({
+            clippingPlanes: this.clipPlanes,
+            color: 0xcbd5e1,
+            emissive: c1,
+            emissiveIntensity: 0.08,
+            metalness: 0.36,
+            roughness: 0.48,
+            clearcoat: 0.0,
+            envMapIntensity: 0.20
+          })
+        );
+        const hMesh = new THREE.Mesh(hGeo, hMat);
+        hMesh.scale.set(hFit, hFit, hFit);
+        hMesh.position.set(nm.x3d, nm.y3d - nm.height3d * (usedTwoLines ? 0.32 : 0.26), nameZ);
+        this.nameGroup.add(hMesh);
+      }
     }
 
     // 3. NIVEL O PUESTO (#1, #2, #3, SUB, VIP) EN NÚMEROS/LETRAS 3D BISELADOS SIN DEFORMACIÓN

@@ -3337,29 +3337,53 @@ export class BlenderPlaqueEngine {
     const root = gltf.scene;
     const partsMap = {};
 
-    root.traverse((obj) => {
-      if (obj.isMesh) {
-        const name = obj.name || '';
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    this.podiumGroup.clear();
+
+    // Cada pieza de Blender (Pillar_1, Pillar_2, Pillar_3, Crown_Top) se monta en un Group erguido (Y-arriba, +Z hacia cámara)
+    // para que las animaciones de subida y los sockets locales (avatar, nombre, puntaje) coincidan al milímetro!
+    for (const topObj of [...root.children]) {
+      const name = topObj.name || '';
+      if (!name) continue;
+
+      topObj.traverse((ch) => {
+        if (!ch.isMesh) return;
+        const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
         for (const m of mats) {
           if (!m) continue;
           m.transparent = true;
           m.alphaTest = 0.08;
           m.side = THREE.DoubleSide;
+          if (m.color && m.name && !m.name.includes('_Side')) {
+            m.color.setRGB(1.06, 1.06, 1.06);
+          }
           if (typeof m.envMapIntensity === 'number') m.envMapIntensity = 0.92;
-          if (typeof m.roughness === 'number') m.roughness = Math.max(0.20, m.roughness);
+          if (typeof m.roughness === 'number') m.roughness = Math.max(0.22, m.roughness);
+          m.needsUpdate = true;
         }
-        // Guardar la posición base exacta de Blender para animar subidas/flotación limpiamente
-        obj.userData.basePos = obj.position.clone();
-        obj.userData.baseRot = obj.rotation.clone();
-        obj.userData.baseScale = obj.scale.clone();
-        partsMap[name] = obj;
-      }
-    });
+      });
 
-    this.podiumGroup.clear();
-    this.podiumGroup.add(root);
-    this.podiumEntry = { root, partsMap };
+      // Blender (x, y, 0) exportado con export_yup=True llega como (x, 0, -y)
+      const metaPart = this.podiumMeta?.parts?.[name];
+      const baseX = metaPart ? Number(metaPart.x) : topObj.position.x;
+      const baseY = metaPart ? Number(metaPart.y) : -topObj.position.z;
+      const baseZ = metaPart ? Number(metaPart.z || 0) : topObj.position.y;
+
+      const partWrapper = new THREE.Group();
+      partWrapper.name = name;
+      partWrapper.position.set(baseX, baseY, baseZ);
+      partWrapper.userData.basePos = new THREE.Vector3(baseX, baseY, baseZ);
+      partWrapper.userData.baseRot = new THREE.Euler(0, 0, 0);
+      partWrapper.userData.baseScale = new THREE.Vector3(1, 1, 1);
+
+      topObj.position.set(0, 0, 0);
+      topObj.rotation.set(Math.PI / 2, 0, 0);
+      partWrapper.add(topObj);
+
+      this.podiumGroup.add(partWrapper);
+      partsMap[name] = partWrapper;
+    }
+
+    this.podiumEntry = { root: this.podiumGroup, partsMap };
     return this.podiumEntry;
   }
 
@@ -3633,7 +3657,7 @@ export class BlenderPlaqueEngine {
 
       const winner = byRank[rankStr] || null;
       const rankNum = Number(rankStr);
-      const zFront = (slot.zSurface || 0.14) + 0.045;
+      const zFront = (slot.zSurface || 0.14) + 0.072;
 
       // 1) AVATAR CIRCULAR SÚPER NÍTIDO DENTRO DEL MEDALLÓN DEL PILAR
       const av = slot.avatar;
@@ -3729,8 +3753,10 @@ export class BlenderPlaqueEngine {
       fired2: false,
       fired1: false,
       firedCrown: false,
+      byRank,
       onRankReveal
     };
+    return true;
   }
 
   hideRoyalPodium() {
@@ -3768,7 +3794,7 @@ export class BlenderPlaqueEngine {
         if (!a.fired3) {
           a.fired3 = true;
           this.triggerPodiumBurstAt(1.42, 0.1, '#f0abfc', '#fb923c', false);
-          if (a.onRankReveal) a.onRankReveal(3);
+          if (a.onRankReveal) a.onRankReveal(3, a.byRank?.['3'] || {});
         }
         const p3 = Math.min(1, (t - 0.05) / 1.05);
         const e3 = easeOutBack(p3);
@@ -3784,7 +3810,7 @@ export class BlenderPlaqueEngine {
         if (!a.fired2) {
           a.fired2 = true;
           this.triggerPodiumBurstAt(-1.42, 0.3, '#7dd3fc', '#38bdf8', false);
-          if (a.onRankReveal) a.onRankReveal(2);
+          if (a.onRankReveal) a.onRankReveal(2, a.byRank?.['2'] || {});
         }
         const p2 = Math.min(1, (t - 1.35) / 1.05);
         const e2 = easeOutBack(p2);
@@ -3800,7 +3826,7 @@ export class BlenderPlaqueEngine {
         if (!a.fired1) {
           a.fired1 = true;
           this.triggerPodiumBurstAt(0, 0.5, '#ffd166', '#f59e0b', true);
-          if (a.onRankReveal) a.onRankReveal(1);
+          if (a.onRankReveal) a.onRankReveal(1, a.byRank?.['1'] || {});
         }
         const p1 = Math.min(1, (t - 2.65) / 1.10);
         const e1 = easeOutBack(p1);

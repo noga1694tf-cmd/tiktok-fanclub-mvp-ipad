@@ -481,13 +481,13 @@ async function playRoyalPodiumSequence(seqPayload) {
   updateStageBanners(currentPerson, 'podium');
 
   const ok = await engine.showRoyalPodium(seqPayload.items, config, {
-    onRankReveal: (rank, p) => {
+    onRankReveal: (rank, p = {}) => {
       if (!engine.podiumMode) return;
       const lvlSound = rank === 1 ? 50 : rank === 2 ? 38 : 28;
       sound.playLevelUp(lvlSound);
       const medal = rank === 1 ? '👑 #1 CAMPEÓN' : rank === 2 ? '🥈 #2 PLATA' : '🥉 #3 BRONCE';
-      const who = p.nickname || p.username || 'MVP';
-      const scoreTxt = p.scoreText || p.footerText || '';
+      const who = p?.nickname || p?.username || 'MVP';
+      const scoreTxt = p?.subtitle || p?.scoreText || p?.footerText || '';
       const prevEl = $('stage-prev-level');
       if (prevEl) {
         prevEl.hidden = false;

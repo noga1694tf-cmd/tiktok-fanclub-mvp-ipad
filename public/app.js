@@ -334,6 +334,7 @@ function scheduleNextMvp() {
   stopMvpCarousel();
   if (isInterrupting || !config.isPoweredOn || !config.showMvpDefault || mvps.length <= 1) return;
   mvpTimer = setTimeout(() => {
+    mvpTimer = null;
     if (!isInterrupting && config.isPoweredOn) {
       showMvpAt(mvpIndex + 1, true);
       scheduleNextMvp();
@@ -1191,13 +1192,33 @@ socket.on('excluded:update', (nextExcl) => {
   excludedHandles = Array.isArray(nextExcl) ? nextExcl : [];
   renderExcludedList();
 });
+function mvpVisualSignature(m) {
+  if (!m) return '';
+  return [m.id, m.nickname, m.username, m.level, m.avatarUrl, m.clubName].join('|');
+}
+
 socket.on('mvps:update', (nextMvps) => {
   mvps = Array.isArray(nextMvps) ? nextMvps : [];
   renderMvpManagerList();
-  if (!isInterrupting && config.isPoweredOn) {
+  if (isInterrupting || !config.isPoweredOn) return;
+
+  // Seguir mostrando al MISMO MVP aunque la lista se reordene, y solo redibujar la placa 3D si cambió algo visible
+  const shownId = currentMode === 'mvp' && currentPerson ? currentPerson.id : null;
+  const sameIdx = shownId ? mvps.findIndex((m) => m.id === shownId) : -1;
+  if (sameIdx >= 0) {
+    mvpIndex = sameIdx;
+    if (mvpVisualSignature(mvps[sameIdx]) !== mvpVisualSignature(currentPerson)) {
+      showMvpAt(sameIdx, false);
+    } else {
+      renderMvpDots();
+    }
+  } else {
     showMvpAt(Math.min(mvpIndex, Math.max(0, mvps.length - 1)), false);
-    scheduleNextMvp();
   }
+
+  // No reiniciar el temporizador del carrusel en cada actualización (antes se quedaba congelado en un MVP)
+  if (mvps.length <= 1) stopMvpCarousel();
+  else if (!mvpTimer) scheduleNextMvp();
 });
 socket.on('fanclub:levelup', enqueueLevelUp);
 socket.on('fanclub:subscriber', enqueueSubscriberAlert);

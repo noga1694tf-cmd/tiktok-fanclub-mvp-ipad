@@ -133,6 +133,27 @@ function isExcludedHandle(handle) {
   return (appState.excludedHandles || []).includes(clean);
 }
 
+function findMvpIndexForFan(fan, cleanHandle) {
+  const key = (cleanHandle || fan.nickname || '').toLowerCase();
+  return appState.mvps.findIndex(
+    (m) =>
+      (cleanHandle && sanitizeHandle(m.username).toLowerCase() === cleanHandle.toLowerCase()) ||
+      (m.username || '').toLowerCase() === key ||
+      (fan.userId && m.id === `live-${fan.userId}`)
+  );
+}
+
+// Cada chat/like/regalo de un fan Nv.30+ llega aquí. Sin este límite, cada evento descargaba su foto,
+// escribía state.json y reiniciaba el carrusel del iPad (que se quedaba congelado en un solo MVP).
+// Un MVP que ya está en la lista solo se refresca si subió de nivel o una vez cada 10 minutos (foto/nombre).
+const LIVE_MVP_REFRESH_MS = 10 * 60 * 1000;
+const liveMvpLastSync = new Map(); // handle/userId -> último refresco (ms)
+const liveMvpInFlight = new Map(); // handle/userId -> nivel que se está guardando ahora mismo (descargando foto)
+
+function liveMvpSyncKey(fan, cleanHandle) {
+  return (cleanHandle || (fan.userId ? `id:${fan.userId}` : '') || fan.nickname || '').toLowerCase();
+}
+
 async function upsertMvpFromLive(fan) {
   const minLevel = Number(appState.config.autoPromoteMvpLevel || 30);
   if (!fan || fan.level < minLevel) return;
@@ -143,6 +164,34 @@ async function upsertMvpFromLive(fan) {
     return;
   }
 
+  const syncKey = liveMvpSyncKey(fan, cleanHandle);
+  const fanLevel = Number(fan.level);
+  // Ya se está guardando a este fan (p. ej. descargando su foto) con este nivel o uno mayor -> ignorar el evento repetido
+  const inFlightLevel = liveMvpInFlight.get(syncKey);
+  if (inFlightLevel !== undefined && fanLevel <= inFlightLevel) return;
+
+  const knownIdx = findMvpIndexForFan(fan, cleanHandle);
+  if (knownIdx >= 0) {
+    const leveledUp = fanLevel > Number(appState.mvps[knownIdx].level || 0);
+    const lastSync = liveMvpLastSync.get(syncKey) || 0;
+    if (!leveledUp && Date.now() - lastSync < LIVE_MVP_REFRESH_MS) return;
+  }
+
+  liveMvpLastSync.set(syncKey, Date.now());
+  if (liveMvpLastSync.size > 500) {
+    const oldestKey = liveMvpLastSync.keys().next().value;
+    if (oldestKey !== undefined) liveMvpLastSync.delete(oldestKey);
+  }
+
+  liveMvpInFlight.set(syncKey, fanLevel);
+  try {
+    await applyLiveMvpUpsert(fan, cleanHandle);
+  } finally {
+    if (liveMvpInFlight.get(syncKey) === fanLevel) liveMvpInFlight.delete(syncKey);
+  }
+}
+
+async function applyLiveMvpUpsert(fan, cleanHandle) {
   removeDemoSamplesIfNeeded();
 
   // Cachear la foto real del LIVE en disco para que funcione CORS-free y offline
@@ -156,13 +205,7 @@ async function upsertMvpFromLive(fan) {
     resolvedAvatar = `/api/avatar-proxy?url=${encodeURIComponent(fan.avatarUrl)}`;
   }
 
-  const key = (cleanHandle || fan.nickname || '').toLowerCase();
-  const existingIdx = appState.mvps.findIndex(
-    (m) =>
-      (cleanHandle && sanitizeHandle(m.username).toLowerCase() === cleanHandle.toLowerCase()) ||
-      (m.username || '').toLowerCase() === key ||
-      (fan.userId && m.id === `live-${fan.userId}`)
-  );
+  const existingIdx = findMvpIndexForFan(fan, cleanHandle);
 
   const nextLevel = Math.min(50, Math.max(1, Number(fan.level)));
   const entry = {
@@ -388,7 +431,7 @@ detector.on('liveStats', (stats) => {
 });
 
 detector.on('battleFinished', async (battlePayload) => {
-  if (!appState.config.autoBattleTop3) return;
+  if (appState.config.autoBattleTop3 === false) return;
   if (!battlePayload?.top3?.length) return;
   const enriched = await Promise.all(
     battlePayload.top3.slice(0, 3).map(async (u) => ({

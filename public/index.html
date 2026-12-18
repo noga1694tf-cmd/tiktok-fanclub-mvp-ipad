@@ -65,6 +65,16 @@
   <!-- Aviso flotante breve cuando el asistente por voz "Lays" escucha un comando -->
   <div id="voice-toast" class="voice-toast" hidden>🎙️ Lays: Escuchando…</div>
 
+  <!-- Indicador del micrófono del asistente "Lays": muestra si te está oyendo y también es el botón para conectarlo -->
+  <button id="mic-indicator" class="mic-indicator is-off" type="button" aria-live="polite" title="Micrófono del asistente Lays">
+    <span class="mic-ind-dot" aria-hidden="true"></span>
+    <span class="mic-ind-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="mic-ind-text">
+      <span id="mic-ind-label" class="mic-ind-label">🎙️ Micrófono apagado</span>
+      <span id="mic-ind-hint" class="mic-ind-hint">Toca aquí para conectar</span>
+    </span>
+  </button>
+
   <!-- Encabezado y pie cinematográficos sobre el lienzo 3D -->
   <div id="stage-overlay" class="stage-overlay">
     <div class="stage-header">
@@ -513,6 +523,7 @@
           <h3>🎙️ Control por Voz ("Lays") · Añadido Opcional</h3>
           <p class="small-note">Opcional si no quieres pulsar botones manuales: activa el micrófono y habla como con Alexa (también funciona desde <code>/control</code> en tu PC o celular).</p>
 
+          <p class="small-note"><strong>En iPad:</strong> abre la página en <strong>Safari</strong> (no desde el ícono de la pantalla de inicio ni en Chrome) y toca el indicador 🎙️ de abajo a la izquierda. Ese indicador te dice si el micrófono te está oyendo y, si algo falla, qué hacer.</p>
           <button id="btn-voice-toggle" class="btn btn-primary">🎙️ Activar micrófono ("Lays")</button>
           <div id="voice-status-pill" class="tier-preview-pill">🎙️ Voz desactivada · Pulsa arriba para activar</div>
           <div id="voice-last-heard" class="small-note" style="min-height:16px; color:#bae6fd;"></div>

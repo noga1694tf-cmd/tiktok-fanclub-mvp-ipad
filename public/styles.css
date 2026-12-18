@@ -741,3 +741,66 @@ body.fullscreen-pure #voice-toast {
   font-style: italic;
   padding: 3px 2px;
 }
+
+/* Indicador del micrófono "Lays" (abajo a la izquierda): dice si el asistente te oye y es el botón para conectarlo */
+.mic-indicator {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 62;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(460px, calc(100vw - 28px));
+  padding: 9px 14px 9px 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(8, 11, 22, 0.84);
+  color: #e2e8f0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.3s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.mic-ind-dot { width: 11px; height: 11px; border-radius: 50%; background: #64748b; flex: 0 0 auto; }
+.mic-ind-bars { display: none; align-items: flex-end; gap: 3px; height: 18px; flex: 0 0 auto; }
+.mic-ind-bars i { display: block; width: 3px; height: 30%; border-radius: 2px; background: #4ade80; }
+.mic-ind-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mic-ind-label { font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mic-ind-hint { font-size: 11.5px; font-weight: 600; color: #94a3b8; line-height: 1.3; }
+.mic-ind-hint:empty { display: none; }
+
+.mic-indicator.is-listening { border-color: rgba(74, 222, 128, 0.55); }
+.mic-indicator.is-listening .mic-ind-dot { background: #22c55e; box-shadow: 0 0 10px #22c55e; animation: micBreath 2.2s ease-in-out infinite; }
+.mic-indicator.is-hearing { border-color: #4ade80; box-shadow: 0 0 18px rgba(74, 222, 128, 0.45), 0 8px 24px rgba(0, 0, 0, 0.45); }
+.mic-indicator.is-hearing .mic-ind-dot { display: none; }
+.mic-indicator.is-hearing .mic-ind-bars { display: inline-flex; }
+.mic-indicator.is-hearing .mic-ind-bars i { animation: micBar 0.5s ease-in-out infinite alternate; }
+.mic-indicator.is-hearing .mic-ind-bars i:nth-child(2) { animation-delay: 0.12s; }
+.mic-indicator.is-hearing .mic-ind-bars i:nth-child(3) { animation-delay: 0.24s; }
+.mic-indicator.is-hearing .mic-ind-bars i:nth-child(4) { animation-delay: 0.08s; }
+.mic-indicator.is-hearing .mic-ind-bars i:nth-child(5) { animation-delay: 0.18s; }
+.mic-indicator.is-armed { border-color: #fde047; box-shadow: 0 0 20px rgba(250, 204, 21, 0.55); }
+.mic-indicator.is-armed .mic-ind-dot { background: #facc15; box-shadow: 0 0 12px #facc15; animation: blink 0.6s infinite; }
+.mic-indicator.is-triggered { border-color: #c084fc; box-shadow: 0 0 20px rgba(192, 132, 252, 0.6); }
+.mic-indicator.is-triggered .mic-ind-dot { background: #c084fc; box-shadow: 0 0 12px #c084fc; }
+.mic-indicator.is-connecting .mic-ind-dot,
+.mic-indicator.is-needs-tap .mic-ind-dot { background: var(--gold); box-shadow: 0 0 10px var(--gold); animation: blink 1.1s infinite; }
+.mic-indicator.is-needs-tap { border-color: rgba(250, 204, 21, 0.8); animation: micNudge 1.6s ease-in-out infinite; }
+.mic-indicator.is-error { border-color: rgba(244, 63, 94, 0.85); background: rgba(40, 8, 18, 0.9); }
+.mic-indicator.is-error .mic-ind-dot { background: #f43f5e; box-shadow: 0 0 10px #f43f5e; }
+.mic-indicator.is-error .mic-ind-hint { color: #fecdd3; }
+
+/* Cámara limpia: discreto mientras todo va bien; se ilumina al oír voz o si algo falla */
+body.clean-camera .mic-indicator.is-listening:not(.is-hearing) { opacity: 0.45; }
+/* Pantalla completa pura: solo un punto de estado, sin texto, para no ensuciar la cámara */
+body.fullscreen-pure .mic-indicator { padding: 7px; border-radius: 50%; opacity: 0.6; gap: 0; }
+body.fullscreen-pure .mic-indicator .mic-ind-text { display: none; }
+
+@keyframes micBar { from { height: 20%; } to { height: 100%; } }
+@keyframes micBreath { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes micNudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }

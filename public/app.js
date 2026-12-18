@@ -97,6 +97,9 @@ let config = {
 let lastLiveStats = null;
 let voiceToastTimer = null;
 let laysVoice = null;
+// Estado que pinta el indicador del micrófono (abajo a la izquierda)
+const voiceUi = { state: 'idle', detail: '', problem: null, heard: '', heardEngaged: false, heardAt: 0, soundUntil: 0 };
+let micIndicatorTimer = null;
 let raveRafId = null;
 let raveStartTs = 0;
 
@@ -114,6 +117,14 @@ let pendingBuildId = '';
 
 const levelUpQueue = [];
 let isInterrupting = false;
+// Cada animación/podio recibe un turno: si otra toma la pantalla mientras la anterior carga, la anterior se descarta
+let showcasePlayToken = 0;
+// Máximo de espera para cargar una placa o el podio 3D antes de pasar al respaldo
+const SHOWCASE_LOAD_TIMEOUT_MS = 10000;
+// El Top 3 de cada batalla PK se queda 20s en pantalla y luego vuelve sola a la pantalla normal
+const BATTLE_TOP3_DURATION_MS = 20000;
+// Si el podio 3D no carga, las 3 placas de respaldo suman lo mismo (#3 → #2 → #1)
+const BATTLE_TOP3_PLATE_MS = { 3: 5500, 2: 6500, 1: 8000 };
 let interruptTimer = null;
 let wakeLock = null;
 let localUnlocked = false;
@@ -390,6 +401,9 @@ function getEventDisplayDuration(event) {
     return 8500;
   }
   if (event.isRankingItem) {
+    if (event.rankingCategory === 'battle') {
+      return BATTLE_TOP3_PLATE_MS[Number(event.rank) || 1] || BATTLE_TOP3_PLATE_MS[1];
+    }
     const base = Number(config.liveShowcaseDurationMs || 5500);
     const r = Number(event.rank) || 1;
     if (r === 1) return Math.round(base * 1.35);
@@ -410,23 +424,37 @@ async function playNextLevelUp() {
   isInterrupting = true;
 
   const event = levelUpQueue.shift();
+  const token = ++showcasePlayToken;
   updateQueueChip();
   renderMvpDots();
 
   currentPerson = event;
   currentMode = event.isTechnoHero ? 'techno' : event.isRankingItem ? 'ranking' : event.isSubscriberAlert ? 'subscriber' : 'levelup';
-  engine.plaquePivot.visible = true;
-  $('stage-overlay').style.opacity = '1';
+  const displayMs = getEventDisplayDuration(event);
 
-  updateStageBanners(event, currentMode);
-  await engine.updatePlaque({ person: event, config, isLevelUp: true });
-
-  const animName = pickEscalatingAnimation(event);
-  engine.triggerLevelUpVfx(event.level, animName, config.accentOverride, config.favoriteAnimations || []);
-  sound.playLevelUp(event.level);
-
+  // Red de seguridad: programar el siguiente paso ANTES de cargar la placa 3D.
+  // Si la carga falla o se cuelga (memoria del iPad, red), la pantalla nunca se queda congelada.
   if (interruptTimer) clearTimeout(interruptTimer);
-  interruptTimer = setTimeout(() => playNextLevelUp(), getEventDisplayDuration(event));
+  interruptTimer = setTimeout(() => playNextLevelUp(), displayMs + SHOWCASE_LOAD_TIMEOUT_MS);
+
+  try {
+    engine.plaquePivot.visible = true;
+    $('stage-overlay').style.opacity = '1';
+    updateStageBanners(event, currentMode);
+    await engine.updatePlaque({ person: event, config, isLevelUp: true });
+    if (token !== showcasePlayToken) return; // otra animación tomó la pantalla mientras cargaba
+
+    const animName = pickEscalatingAnimation(event);
+    engine.triggerLevelUpVfx(event.level, animName, config.accentOverride, config.favoriteAnimations || []);
+    sound.playLevelUp(event.level);
+  } catch (err) {
+    console.warn('[Showcase] No se pudo mostrar la animación, se continúa con la siguiente', err);
+    if (token !== showcasePlayToken) return;
+  }
+
+  // Ya se mostró: darle su duración completa desde este momento
+  if (interruptTimer) clearTimeout(interruptTimer);
+  interruptTimer = setTimeout(() => playNextLevelUp(), displayMs);
 }
 
 function enqueueLevelUp(event) {
@@ -439,12 +467,20 @@ async function playRoyalPodiumSequence(seqPayload) {
   stopMvpCarousel();
   engine.hideRoyalPodium();
   isInterrupting = true;
-  if (interruptTimer) {
-    clearTimeout(interruptTimer);
-    interruptTimer = null;
-  }
-
+  const token = ++showcasePlayToken;
   const cat = String(seqPayload.category || 'battle').toLowerCase();
+  const basePerItem = Number(config.liveShowcaseDurationMs || 5500);
+  const totalPodiumMs = cat === 'battle'
+    ? BATTLE_TOP3_DURATION_MS
+    : Math.max(12500, Math.round(basePerItem * 2.5));
+
+  // Red de seguridad: pase lo que pase con el podio 3D, la pantalla vuelve al club y sigue la cola
+  if (interruptTimer) clearTimeout(interruptTimer);
+  interruptTimer = setTimeout(() => {
+    engine.hideRoyalPodium();
+    playNextLevelUp();
+  }, totalPodiumMs + SHOWCASE_LOAD_TIMEOUT_MS);
+
   const titles = {
     battle: {
       banner: '⚔️ PODIO TOP 3 · BATALLA PK ⚔️',
@@ -481,7 +517,7 @@ async function playRoyalPodiumSequence(seqPayload) {
   renderMvpDots();
   updateStageBanners(currentPerson, 'podium');
 
-  const ok = await engine.showRoyalPodium(seqPayload.items, config, {
+  const showPromise = Promise.resolve().then(() => engine.showRoyalPodium(seqPayload.items, config, {
     onRankReveal: (rank, p = {}) => {
       if (!engine.podiumMode) return;
       const lvlSound = rank === 1 ? 50 : rank === 2 ? 38 : 28;
@@ -495,19 +531,43 @@ async function playRoyalPodiumSequence(seqPayload) {
         prevEl.textContent = scoreTxt ? `${medal}: ${who} · ${scoreTxt}` : `${medal}: ${who}`;
       }
     }
-  });
+  }));
+
+  let ok = false;
+  try {
+    ok = await Promise.race([
+      showPromise,
+      new Promise((resolve) => setTimeout(() => resolve('timeout'), SHOWCASE_LOAD_TIMEOUT_MS))
+    ]);
+  } catch (err) {
+    console.warn('[Podio] Falló la carga del podio 3D, se muestra el Top 3 placa por placa', err);
+    ok = false;
+  }
+  if (ok === 'timeout') {
+    console.warn('[Podio] El podio 3D tardó demasiado, se muestra el Top 3 placa por placa');
+    ok = false;
+    // Si el podio termina de cargar tarde, que no se encime sobre las placas de respaldo
+    showPromise
+      .then((late) => { if (late && currentMode !== 'podium') engine.hideRoyalPodium(); })
+      .catch(() => {});
+  }
+  if (token !== showcasePlayToken) {
+    // Otra secuencia tomó la pantalla mientras el podio cargaba
+    if (ok === true && currentMode !== 'podium') engine.hideRoyalPodium();
+    return;
+  }
 
   if (!ok) {
     // Fallback si falló la carga del GLB -> secuencia placa por placa
-    const tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true }));
+    engine.hideRoyalPodium();
+    const tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true, rankingCategory: cat }));
     levelUpQueue.unshift(...tagged);
     updateQueueChip();
     playNextLevelUp();
     return;
   }
 
-  const basePerItem = Number(config.liveShowcaseDurationMs || 5500);
-  const totalPodiumMs = Math.max(12500, Math.round(basePerItem * 2.5));
+  if (interruptTimer) clearTimeout(interruptTimer);
   interruptTimer = setTimeout(() => {
     engine.hideRoyalPodium();
     playNextLevelUp();
@@ -533,7 +593,8 @@ function playLiveSequence(seqPayload) {
   }
 
   engine.hideRoyalPodium();
-  const tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true }));
+  const seqCategory = String(seqPayload.category || '').toLowerCase();
+  const tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true, rankingCategory: seqCategory }));
   // Insertar al frente de la cola para iniciar inmediatamente en orden #3 -> #2 -> #1
   levelUpQueue.unshift(...tagged);
   updateQueueChip();
@@ -859,6 +920,7 @@ function applyConfig(nextCfg) {
       extraAliases: config.voiceAliases || '',
       defaultCount: config.voiceDefaultCount === 1 ? 1 : 3
     });
+    renderMicIndicator();
   }
   if ($('cfg-auto-min')) {
     const minL = Number(config.autoPromoteMvpLevel || 30);
@@ -1914,12 +1976,25 @@ laysVoice = new LaysVoiceAssistant({
   onArmed: (armed) => {
     if (armed) sound.playVoiceWake();
   },
-  onStatus: ({ state, detail, active, wakeWord }) => {
+  onActivity: (kind) => {
+    // 'sound' = el micrófono oye algo ahora mismo; 'quiet' = volvió el silencio
+    voiceUi.soundUntil = kind === 'sound' ? Date.now() + 2500 : Date.now() + 400;
+    renderMicIndicator();
+  },
+  onStatus: ({ state, detail, active, wakeWord, problem }) => {
+    voiceUi.state = state;
+    voiceUi.detail = detail;
+    voiceUi.problem = problem || null;
+    renderMicIndicator();
     const pill = $('voice-status-pill');
     const btn = $('btn-voice-toggle');
     const hudBtn = $('btn-hud-voice');
     const capWake = (wakeWord || 'lays').charAt(0).toUpperCase() + (wakeWord || 'lays').slice(1);
-    if (pill) pill.textContent = `${state === 'armed' ? '✨' : state === 'triggered' ? '⚡' : active ? '🟢' : '🎙️'} ${detail}`;
+    if (pill) pill.textContent = `${state === 'armed' ? '✨' : state === 'triggered' ? '⚡' : active ? '🟢' : problem ? '⚠️' : '🎙️'} ${detail}`;
+    if (problem && $('voice-last-heard')) {
+      $('voice-last-heard').textContent = problem.help;
+      $('voice-last-heard').style.color = '#fecdd3';
+    }
     if (btn) {
       btn.textContent = active ? `🔴 Desactivar "${capWake}"` : `🎙️ Activar micrófono ("${capWake}")`;
       btn.className = active ? 'btn btn-pink' : 'btn btn-primary';
@@ -1933,6 +2008,10 @@ laysVoice = new LaysVoiceAssistant({
     if (state === 'error' || state === 'unsupported') showVoiceToast(detail, true);
   },
   onTranscript: (text, _isFinal, engaged) => {
+    voiceUi.heard = String(text || '');
+    voiceUi.heardEngaged = Boolean(engaged);
+    voiceUi.heardAt = Date.now();
+    renderMicIndicator();
     const el = $('voice-last-heard');
     if (!el) return;
     el.textContent = engaged
@@ -1986,44 +2065,142 @@ laysVoice = new LaysVoiceAssistant({
   }
 });
 
-async function toggleVoiceListening() {
-  localUnlocked = true;
-  sound.unlock();
-  if (laysVoice.active) {
-    try { localStorage.setItem('lays_manual_off', '1'); } catch { /* noop */ }
-    laysVoice.stop();
-  } else {
-    try { localStorage.removeItem('lays_manual_off'); } catch { /* noop */ }
-    laysVoice.setConfig({
-      wakeWord: config.voiceWakeWord || 'lays',
-      extraAliases: config.voiceAliases || '',
-      defaultCount: config.voiceDefaultCount === 1 ? 1 : 3
-    });
-    await laysVoice.start();
+function isVoiceManuallyOff() {
+  try {
+    return localStorage.getItem('lays_manual_off') === '1';
+  } catch {
+    return false;
   }
 }
 
-// Activar "Lays" por defecto y pedir permiso del micrófono apenas entra a la página!
-// Si Safari/iPad requiere un primer toque antes de mostrar el permiso, se activa automáticamente en el primer toque.
+function capWakeWord() {
+  const ww = config.voiceWakeWord || 'lays';
+  return ww.charAt(0).toUpperCase() + ww.slice(1);
+}
+
+function applyVoiceConfig() {
+  laysVoice.setConfig({
+    wakeWord: config.voiceWakeWord || 'lays',
+    extraAliases: config.voiceAliases || '',
+    defaultCount: config.voiceDefaultCount === 1 ? 1 : 3
+  });
+}
+
+// Enciende la voz desde un toque. En iPad no puede haber ningún `await` antes de laysVoice.start().
+function connectVoiceFromTap() {
+  try { localStorage.removeItem('lays_manual_off'); } catch { /* noop */ }
+  applyVoiceConfig();
+  return laysVoice.start({ fromGesture: true });
+}
+
+async function toggleVoiceListening() {
+  if (laysVoice.active) {
+    try { localStorage.setItem('lays_manual_off', '1'); } catch { /* noop */ }
+    laysVoice.stop();
+    localUnlocked = true;
+    sound.unlock();
+    return;
+  }
+  const starting = connectVoiceFromTap(); // primero la voz, dentro del toque
+  localUnlocked = true;
+  sound.unlock();
+  await starting;
+}
+
+// ===== Indicador del micrófono (abajo a la izquierda): ¿el asistente te está oyendo? =====
+function shortHeard(text, max = 44) {
+  const t = String(text || '').trim();
+  return t.length > max ? `…${t.slice(-max)}` : t;
+}
+
+function renderMicIndicator() {
+  const el = $('mic-indicator');
+  if (!el || !laysVoice) return;
+  const now = Date.now();
+  const cap = capWakeWord();
+  const st = voiceUi.state;
+  const recentHeard = Boolean(voiceUi.heard) && now - voiceUi.heardAt < 6000;
+  const hearing = laysVoice.active && (now < voiceUi.soundUntil || now - voiceUi.heardAt < 1400);
+
+  let cls = 'is-off';
+  let label = '🎙️ Micrófono apagado';
+  let hint = 'Toca aquí para conectar';
+  if (st === 'connecting') {
+    cls = 'is-connecting';
+    label = '🎙️ Conectando micrófono…';
+    hint = 'Si aparece un aviso, toca "Permitir"';
+  } else if (st === 'needs-tap') {
+    cls = 'is-needs-tap';
+    label = `👆 ${voiceUi.problem?.title || 'Toca aquí para conectar el micrófono'}`;
+    hint = voiceUi.problem?.help || '';
+  } else if (st === 'error' || st === 'unsupported') {
+    cls = 'is-error';
+    label = `⚠️ ${voiceUi.problem?.title || voiceUi.detail || 'El micrófono falló'}`;
+    hint = `${voiceUi.problem?.help || ''}${st === 'error' ? ' · Toca aquí para reintentar' : ''}`;
+  } else if (st === 'armed' && laysVoice.active) {
+    cls = 'is-armed';
+    label = `✨ "${cap}" activada`;
+    hint = 'Di tu comando…';
+  } else if (st === 'triggered' && laysVoice.active) {
+    cls = 'is-triggered';
+    label = voiceUi.detail || '⚡ Comando ejecutado';
+    hint = '';
+  } else if (laysVoice.active) {
+    cls = hearing ? 'is-listening is-hearing' : 'is-listening';
+    label = hearing ? '🎙️ Te estoy oyendo…' : `🎙️ Escuchando · di "${cap}"`;
+    if (recentHeard) {
+      hint = voiceUi.heardEngaged ? `✨ "${shortHeard(voiceUi.heard)}"` : `Oí: "${shortHeard(voiceUi.heard)}" (sin "${cap}")`;
+    } else {
+      hint = laysVoice.env.isIOSHomeScreen ? 'Si no te oye, abre la página en Safari (no desde el ícono de inicio)' : '';
+    }
+  }
+
+  el.className = `mic-indicator ${cls}`;
+  $('mic-ind-label').textContent = label;
+  $('mic-ind-hint').textContent = hint;
+
+  // Volver a dibujar cuando caduque el "te estoy oyendo" o el último texto escuchado
+  clearTimeout(micIndicatorTimer);
+  if (laysVoice.active && (hearing || recentHeard)) micIndicatorTimer = setTimeout(renderMicIndicator, 500);
+}
+
+if ($('mic-indicator')) {
+  $('mic-indicator').addEventListener('click', () => {
+    if (laysVoice.active) {
+      showVoiceToast(`Micrófono conectado. Di "${capWakeWord()}" y tu comando, por ejemplo "${capWakeWord()} top batalla"`);
+      return;
+    }
+    connectVoiceFromTap();
+    localUnlocked = true;
+    sound.unlock();
+  });
+}
+
+// En iPad la voz solo enciende con un toque: el primer toque en cualquier parte (p. ej. "ENCENDER PANTALLA") la conecta
+function connectVoiceOnAnyTap(e) {
+  if (!laysVoice || laysVoice.active || voiceUi.state !== 'needs-tap' || isVoiceManuallyOff()) return;
+  if (e.target?.closest?.('#mic-indicator, #btn-hud-voice, #btn-voice-toggle')) return; // esos botones lo hacen solos
+  connectVoiceFromTap();
+}
+document.addEventListener('click', connectVoiceOnAnyTap, true);
+document.addEventListener('touchend', connectVoiceOnAnyTap, true);
+
+// Activar "Lays" al entrar. En PC arranca solo; en iPad Safari exige un toque, así que el indicador lo pide.
 let voiceAutoInitTried = false;
 async function tryAutoStartLaysOnEntry() {
   if (voiceAutoInitTried || !laysVoice || laysVoice.active) return;
-  try {
-    if (localStorage.getItem('lays_manual_off') === '1') return;
-  } catch { /* noop */ }
   voiceAutoInitTried = true;
-  const started = await laysVoice.start();
-  if (!started) {
-    const unlockOnce = async () => {
-      window.removeEventListener('pointerdown', unlockOnce);
-      try {
-        if (localStorage.getItem('lays_manual_off') === '1') return;
-      } catch { /* noop */ }
-      if (!laysVoice.active) await laysVoice.start();
-    };
-    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+  if (isVoiceManuallyOff()) {
+    renderMicIndicator();
+    return;
   }
+  if (!laysVoice.canAutoStartWithoutTap()) {
+    laysVoice.markNeedsTap();
+    return;
+  }
+  await laysVoice.start();
 }
+renderMicIndicator();
 setTimeout(() => { tryAutoStartLaysOnEntry(); }, 450);
 
 if ($('btn-voice-toggle')) $('btn-voice-toggle').addEventListener('click', toggleVoiceListening);

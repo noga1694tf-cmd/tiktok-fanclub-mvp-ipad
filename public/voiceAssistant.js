@@ -46,6 +46,71 @@ function isLaysFamily(word) {
   return ['lays', 'leis', 'lais', 'lice', 'lies', 'laiz', 'leiz'].includes(word);
 }
 
+/**
+ * Detecta dónde corre la página: en iPad/iPhone la voz SOLO funciona en Safari normal
+ * (no en la app del ícono de inicio ni en Chrome/Firefox para iPad).
+ */
+function detectVoiceEnvironment() {
+  const nav = typeof navigator !== 'undefined' ? navigator : {};
+  const ua = String(nav.userAgent || '');
+  const isIPadOS = nav.platform === 'MacIntel' && Number(nav.maxTouchPoints || 0) > 1;
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || isIPadOS;
+  let standalone = nav.standalone === true;
+  try {
+    standalone = standalone || window.matchMedia('(display-mode: standalone)').matches;
+  } catch { /* noop */ }
+  return {
+    isIOS,
+    isIOSHomeScreen: isIOS && standalone,
+    isOtherIOSBrowser: isIOS && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua),
+    isSecure: typeof window === 'undefined' || window.isSecureContext !== false
+  };
+}
+
+// Mensajes claros para la persona que usa el iPad: qué falló y cómo arreglarlo
+const VOICE_PROBLEMS = {
+  insecure: {
+    title: 'Página sin candado (no es https)',
+    help: 'El micrófono solo funciona con https://. Abre la dirección de Render que empieza con https://.'
+  },
+  unsupported: {
+    title: 'Este navegador no tiene reconocimiento de voz',
+    help: 'En iPad usa Safari actualizado. En PC usa Chrome o Edge.'
+  },
+  'ios-home-screen': {
+    title: 'Abierta desde el ícono de inicio',
+    help: 'Apple no permite la voz en apps del ícono de inicio. Abre la misma dirección en Safari y toca este indicador.'
+  },
+  'ios-other-browser': {
+    title: 'Este navegador no permite voz en iPad',
+    help: 'Chrome y otros navegadores de iPad no tienen voz. Abre la página en Safari.'
+  },
+  'ios-dictation': {
+    title: 'El iPad no deja usar la voz',
+    help: 'Activa Ajustes › General › Teclado › Dictado (y Siri). Si la abriste desde el ícono de inicio, ábrela en Safari. Luego toca para reintentar.'
+  },
+  'mic-denied': {
+    title: 'Permiso del micrófono negado',
+    help: 'Safari: toca "aA" en la barra › Ajustes del sitio web › Micrófono › Permitir (o Ajustes › Safari › Micrófono). PC: candado de la barra › Micrófono › Permitir. Luego recarga.'
+  },
+  'no-mic': {
+    title: 'No se pudo usar el micrófono',
+    help: 'Otra app lo está usando (llamada, grabadora, TikTok en este mismo iPad) o no hay micrófono. Ciérrala y toca para reintentar.'
+  },
+  'needs-tap': {
+    title: 'Toca aquí para conectar el micrófono',
+    help: 'El navegador necesita un toque en la pantalla para encender la voz.'
+  },
+  'needs-tap-again': {
+    title: 'Toca aquí para reconectar el micrófono',
+    help: 'El navegador pausó el micrófono. Un toque lo vuelve a conectar.'
+  }
+};
+
+function voiceProblem(code) {
+  return { code, ...(VOICE_PROBLEMS[code] || { title: 'El micrófono falló', help: 'Toca para reintentar.' }) };
+}
+
 function buildWakeConfig(wakeWord, extraAliases = '') {
   const clean = normalizeSpeech(wakeWord) || 'lays';
   const strong = new Set([clean]);
@@ -85,7 +150,8 @@ export class LaysVoiceAssistant {
     onCommand = null,
     onStatus = null,
     onTranscript = null,
-    onArmed = null
+    onArmed = null,
+    onActivity = null
   } = {}) {
     this.wakeWord = wakeWord;
     this.extraAliases = extraAliases;
@@ -95,8 +161,14 @@ export class LaysVoiceAssistant {
     this.onStatus = onStatus;
     this.onTranscript = onTranscript;
     this.onArmed = onArmed;
+    this.onActivity = onActivity; // 'sound' cuando el micrófono oye algo, 'quiet' cuando vuelve el silencio
 
     this.SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    this.env = detectVoiceEnvironment();
+    this.state = 'idle';
+    this.problem = null;
+    this.everStarted = false; // el reconocimiento llegó a arrancar en esta sesión (el permiso está dado)
+    this.startedFromGesture = false;
     this.recognition = null;
     this.active = false;
     this.musicPlaying = false;
@@ -134,8 +206,39 @@ export class LaysVoiceAssistant {
     this.musicPlaying = Boolean(playing);
   }
 
-  emitStatus(state, detail = '') {
-    if (this.onStatus) this.onStatus({ state, detail, active: this.active, wakeWord: this.wakeWord });
+  emitStatus(state, detail = '', problem = null) {
+    this.state = state;
+    this.problem = problem;
+    if (this.onStatus) this.onStatus({ state, detail, active: this.active, wakeWord: this.wakeWord, problem });
+  }
+
+  emitProblem(code, state = 'error') {
+    const problem = voiceProblem(code);
+    this.emitStatus(state, problem.title, problem);
+    return problem;
+  }
+
+  /** Problemas que impiden la voz antes siquiera de intentarlo. */
+  getBlockingProblem() {
+    if (!this.env.isSecure) return 'insecure';
+    if (!this.isSupported()) return this.env.isOtherIOSBrowser ? 'ios-other-browser' : 'unsupported';
+    return null;
+  }
+
+  /** En iPad la voz solo puede arrancar con un toque: dejar el indicador pidiendo ese toque. */
+  markNeedsTap() {
+    if (this.active) return;
+    const blocking = this.getBlockingProblem();
+    if (blocking) {
+      this.emitProblem(blocking, 'unsupported');
+      return;
+    }
+    this.emitProblem('needs-tap', 'needs-tap');
+  }
+
+  /** ¿Conviene arrancar solo (sin toque)? En iPad/iPhone Safari lo bloquea, así que no. */
+  canAutoStartWithoutTap() {
+    return !this.env.isIOS;
   }
 
   /**
@@ -163,10 +266,16 @@ export class LaysVoiceAssistant {
     } catch (err) {
       const name = err?.name || '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        this.emitStatus('error', 'Permite el micrófono en el navegador para usar "Lays".');
+        // Sin toque del usuario algunos navegadores lo niegan sin preguntar: pedir el toque en vez de culpar al permiso
+        this.emitProblem(this.startedFromGesture ? 'mic-denied' : 'needs-tap', this.startedFromGesture ? 'error' : 'needs-tap');
+        return false;
+      }
+      if (name === 'NotFoundError' || name === 'NotReadableError' || name === 'OverconstrainedError') {
+        this.emitProblem('no-mic');
         return false;
       }
       // Si el navegador aún requiere gesto del usuario (ej. iPad Safari antes del primer toque)
+      this.emitProblem('needs-tap', 'needs-tap');
       return false;
     }
   }
@@ -205,21 +314,57 @@ export class LaysVoiceAssistant {
     if (wasArmed && this.onArmed) this.onArmed(false);
   }
 
-  async start() {
-    if (!this.isSupported()) {
-      this.emitStatus('unsupported', 'Este navegador no soporta voz. Usa Chrome, Edge o Safari en HTTPS.');
+  /**
+   * Enciende la voz. Llamar con { fromGesture: true } desde un toque/clic del usuario.
+   * IMPORTANTE (iPad): no debe haber ningún `await` antes de `recognition.start()`, o Safari pierde el toque y lo bloquea.
+   */
+  async start({ fromGesture = false } = {}) {
+    const blocking = this.getBlockingProblem();
+    if (blocking) {
+      this.emitProblem(blocking, 'unsupported');
       return false;
     }
     if (this.active) return true;
+    this.startedFromGesture = Boolean(fromGesture);
 
-    const granted = await this.ensureMicPermission();
+    if (this.env.isIOS) {
+      // iPad/iPhone: el propio reconocimiento de Safari pide el permiso del micrófono.
+      // Se arranca YA, dentro del toque, y sin abrir otro stream de micrófono que compita por el audio del iPad.
+      this.active = true;
+      this.lastChunkText = '';
+      this.handledResultIndices.clear();
+      this.emitStatus('connecting', 'Conectando micrófono…');
+      this.spawnRecognition();
+      return true;
+    }
+
+    if (this.starting) return false; // ya se está pidiendo el micrófono (dos toques seguidos)
+    this.starting = true;
+    this.emitStatus('connecting', 'Conectando micrófono…');
+    let granted = false;
+    try {
+      granted = await this.ensureMicPermission();
+    } finally {
+      this.starting = false;
+    }
     if (!granted) return false;
+    if (this.active) return true;
 
     this.active = true;
     this.lastChunkText = '';
     this.handledResultIndices.clear();
     this.spawnRecognition();
     return true;
+  }
+
+  /** Traduce un error del reconocimiento a un problema entendible según el dispositivo. */
+  describeDeniedError(err) {
+    if (this.everStarted && err === 'not-allowed') return { code: 'needs-tap-again', state: 'needs-tap' };
+    if (this.env.isIOSHomeScreen) return { code: 'ios-home-screen', state: 'error' };
+    if (this.env.isOtherIOSBrowser) return { code: 'ios-other-browser', state: 'error' };
+    if (!this.startedFromGesture) return { code: 'needs-tap', state: 'needs-tap' };
+    if (err === 'service-not-allowed' && this.env.isIOS) return { code: 'ios-dictation', state: 'error' };
+    return { code: 'mic-denied', state: 'error' };
   }
 
   stop() {
@@ -259,10 +404,20 @@ export class LaysVoiceAssistant {
     this.handledResultIndices.clear();
 
     rec.onstart = () => {
+      this.everStarted = true;
       if (Date.now() >= this.armedUntil) {
         this.emitStatus('listening', `En espera de "${this.wakeWord}" (solo voz)…`);
       }
     };
+
+    // Señales de que el micrófono SÍ está oyendo (para el indicador visual)
+    const activity = (kind) => () => {
+      if (this.recognition === rec && this.onActivity) this.onActivity(kind);
+    };
+    rec.onsoundstart = activity('sound');
+    rec.onspeechstart = activity('sound');
+    rec.onspeechend = activity('quiet');
+    rec.onsoundend = activity('quiet');
 
     rec.onresult = (event) => {
       const now = Date.now();
@@ -321,16 +476,20 @@ export class LaysVoiceAssistant {
       const err = event?.error || 'unknown';
       if (err === 'not-allowed' || err === 'service-not-allowed') {
         this.active = false;
+        this.disarm();
         this.releaseVoiceStream();
-        this.emitStatus('error', 'Permiso de micrófono denegado. Actívalo en el candado del navegador.');
+        const { code, state } = this.describeDeniedError(err);
+        this.emitProblem(code, state);
         return;
       }
       if (err === 'audio-capture') {
         this.active = false;
+        this.disarm();
         this.releaseVoiceStream();
-        this.emitStatus('error', 'No se detectó ningún micrófono disponible.');
+        this.emitProblem('no-mic');
         return;
       }
+      // 'no-speech', 'aborted', 'network': pasajeros, onend vuelve a arrancar el reconocimiento
     };
 
     rec.onend = () => {

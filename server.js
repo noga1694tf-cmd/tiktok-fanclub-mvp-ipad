@@ -430,16 +430,47 @@ detector.on('liveStats', (stats) => {
   io.emit('live:stats', stats);
 });
 
+// Límite de espera por foto al armar el Top 3: si una foto tarda, se muestra igual con la foto por proxy
+const BATTLE_AVATAR_WAIT_MS = 3500;
+
+async function resolveBattleAvatarQuick(u) {
+  const fallback = String(u?.avatarUrl || '').startsWith('http')
+    ? `/api/avatar-proxy?url=${encodeURIComponent(u.avatarUrl)}`
+    : String(u?.avatarUrl || '');
+  try {
+    return await Promise.race([
+      resolveSafeLiveAvatar(u),
+      new Promise((resolve) => setTimeout(() => resolve(fallback), BATTLE_AVATAR_WAIT_MS))
+    ]);
+  } catch {
+    return fallback;
+  }
+}
+
 detector.on('battleFinished', async (battlePayload) => {
-  if (appState.config.autoBattleTop3 === false) return;
-  if (!battlePayload?.top3?.length) return;
+  // Este manejador es async: cualquier error aquí sin capturar tumbaría el servidor entero en pleno LIVE
+  try {
+    if (appState.config.autoBattleTop3 === false) {
+      detector.logDebug('[PK] Top 3 automático desactivado en el Studio: no se envía a la pantalla');
+      return;
+    }
+    if (!battlePayload?.top3?.length) return;
+    await emitBattleTop3(battlePayload);
+  } catch (err) {
+    detector.logDebug(`⚠️ No se pudo enviar el Top 3 de la batalla: ${err?.message || err}`);
+  }
+});
+
+async function emitBattleTop3(battlePayload) {
   const enriched = await Promise.all(
     battlePayload.top3.slice(0, 3).map(async (u) => ({
       ...u,
-      avatarUrl: await resolveSafeLiveAvatar(u)
+      avatarUrl: await resolveBattleAvatarQuick(u)
     }))
   );
   const items = buildShowcaseItems('battle', enriched, 3);
+  const clients = io.engine?.clientsCount ?? 0;
+  detector.logDebug(`[PK] Top 3 de la batalla enviado a ${clients} pantalla(s): ${items.map((it) => it.nickname || it.username).join(' · ')}`);
   io.emit('showcase:sequence', {
     id: `battle-auto-${Date.now()}`,
     category: 'battle',
@@ -453,7 +484,7 @@ detector.on('battleFinished', async (battlePayload) => {
     items,
     timestamp: battlePayload.timestamp || new Date().toISOString()
   });
-});
+}
 
 detector.on('subscriberAlert', async (subEvent) => {
   if (!appState.config.enableSubscriberAlerts) return;

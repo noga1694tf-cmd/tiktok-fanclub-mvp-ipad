@@ -312,9 +312,9 @@
     const ctrlVoice = new LaysVoiceAssistant({
       wakeWord: 'lays',
       defaultCount: 3,
-      onStatus: ({ detail, active, wakeWord }) => {
+      onStatus: ({ detail, active, wakeWord, problem }) => {
         const cap = (wakeWord || 'lays').charAt(0).toUpperCase() + (wakeWord || 'lays').slice(1);
-        $('ctrl-voice-status').textContent = `${active ? '🟢' : '🎙️'} ${detail}`;
+        $('ctrl-voice-status').textContent = `${active ? '🟢' : problem ? '⚠️' : '🎙️'} ${detail}${problem?.help ? ' · ' + problem.help : ''}`;
         $('btn-ctrl-voice').textContent = active ? `🔴 Desactivar "${cap}"` : `🎙️ Activar "${cap}" en este dispositivo`;
         $('btn-ctrl-voice').className = active ? 'btn-pink' : 'btn-primary';
       },
@@ -343,7 +343,7 @@
 
     $('btn-ctrl-voice').addEventListener('click', () => {
       if (ctrlVoice.active) ctrlVoice.stop();
-      else ctrlVoice.start();
+      else ctrlVoice.start({ fromGesture: true });
     });
   </script>
 </body>

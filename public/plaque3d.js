@@ -4620,8 +4620,9 @@ export class BlenderPlaqueEngine {
       if (this.manualBackFlip) {
         targetBackFlip = Math.PI;
       } else if (this.capsuleState.autoFlip && !this.entrance.active && !this.mvpTransition.active && !this.pointerActive) {
-        const flipCycle = this.t % 16.0;
-        if (flipCycle > 10.6 && flipCycle < 14.8) {
+        // Reverso un poco menos tiempo (2,8 s cada 18 s, antes 4,2 s cada 16 s) para que se vean más los donadores/MVP
+        const flipCycle = this.t % 18.0;
+        if (flipCycle > 12.4 && flipCycle < 15.2) {
           targetBackFlip = Math.PI;
         }
       }

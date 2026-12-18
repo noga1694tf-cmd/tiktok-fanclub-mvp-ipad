@@ -1005,7 +1005,7 @@ function renderMvpManagerList() {
         </div>
         <div class="btn-row" style="align-items:center; flex-wrap:nowrap; gap:4px;">
           <button class="mvp-lvl-tag mvp-lvl-edit" data-id="${escapeHtml(m.id)}" data-lvl="${m.level}" title="Cambiar nivel" style="border:none; cursor:pointer; color:#fff;">Nv.${m.level}</button>
-          <button class="btn btn-ghost btn-sm mvp-view-btn" data-idx="${idx}" title="Ver ahora">👁</button>
+          <button class="btn btn-ghost btn-sm mvp-view-btn" data-id="${escapeHtml(m.id)}" title="Mostrar su placa ahora en la pantalla del LIVE">📺</button>
           <button class="btn btn-ghost btn-sm mvp-photo-btn" data-id="${escapeHtml(m.id)}" title="${hasOwnPhoto ? 'Cambiar la foto personalizada' : 'Subir foto personalizada (se queda fija aunque el LIVE se actualice)'}">📷</button>
           ${hasOwnPhoto
             ? `<button class="btn btn-ghost btn-sm mvp-photo-reset-btn" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.nickname || m.username || '')}" title="Quitar la foto personalizada y volver a la de TikTok">↩</button>`
@@ -1018,10 +1018,15 @@ function renderMvpManagerList() {
     .join('');
 
   box.querySelectorAll('.mvp-view-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (isInterrupting) return;
-      showMvpAt(Number(btn.dataset.idx), true);
-      scheduleNextMvp();
+    btn.addEventListener('click', async () => {
+      const msgEl = $('mvp-add-msg');
+      try {
+        const res = await fetch(`/api/mvps/${encodeURIComponent(btn.dataset.id)}/show`, { method: 'POST' });
+        const d = await res.json();
+        if (msgEl) msgEl.textContent = res.ok ? `📺 Mostrando la placa de ${d.nickname} en la pantalla.` : `⚠ ${d.error || 'No se pudo mostrar.'}`;
+      } catch {
+        if (msgEl) msgEl.textContent = '❌ Sin conexión con el servidor.';
+      }
     });
   });
   box.querySelectorAll('.mvp-photo-btn').forEach((btn) => {
@@ -1268,6 +1273,10 @@ socket.on('init', (data) => {
   if (data.tiktok) applyTikTokStatus(data.tiktok);
   if (data.google) applyGoogleStatus(data.google);
   if (data.liveStats) renderLiveStats(data.liveStats);
+  if (Array.isArray(data.superFans)) {
+    superFans = data.superFans;
+    renderSuperFans();
+  }
 
   if (Array.isArray(data.localUrls) && data.localUrls.length) {
     $('remote-links').innerHTML = data.localUrls.map((u) => `<div>${u}/control</div>`).join('');
@@ -1336,6 +1345,17 @@ socket.on('showcase:techno', (payload) => {
   }
 });
 socket.on('showcase:return-club', returnImmediatelyToClub);
+socket.on('showcase:show-mvp', ({ id } = {}) => {
+  const idx = mvps.findIndex((m) => m.id === id);
+  if (idx < 0 || !config.isPoweredOn || !config.showMvpDefault) return;
+  if (isInterrupting) {
+    // Hay una alerta/top en pantalla: no se corta; este MVP es el siguiente en salir
+    mvpIndex = idx;
+    return;
+  }
+  showMvpAt(idx, true);
+  scheduleNextMvp();
+});
 socket.on('showcase:next', () => {
   if (!isInterrupting && mvps.length > 0) {
     showMvpAt(mvpIndex + 1, true);
@@ -2732,4 +2752,123 @@ socket.on('history:changed', ({ id } = {}) => {
     if (known) loadHistoryRecord(historyUi.selectedId);
     else loadHistoryList();
   }, wait);
+});
+
+
+// =========================================================================
+// SUPER FANS DEL CLUB (pestaña 💜 Super Fans del Studio)
+// =========================================================================
+let superFans = [];
+const sfNoPhoto = new Set();
+
+function sfAvatar(f) {
+  const initial = (Array.from(String(f.nickname || f.username || '?').trim())[0] || '?').toUpperCase();
+  const handle = String(f.username || '').toLowerCase();
+  const img = handle && !sfNoPhoto.has(handle)
+    ? `<img loading="lazy" alt="" data-h="${escapeHtml(handle)}" src="/api/avatar/${encodeURIComponent(handle)}" />`
+    : '';
+  return `<span class="hist-avatar sf-avatar">${escapeHtml(initial)}${img}</span>`;
+}
+
+function renderSuperFans() {
+  const box = $('sf-list');
+  if (!box) return;
+  const countEl = $('sf-count');
+  if (countEl) {
+    countEl.textContent = superFans.length
+      ? `${superFans.length} Super Fan${superFans.length === 1 ? '' : 's'} guardado${superFans.length === 1 ? '' : 's'}${superFans.length > 10 ? ' · "Mostrar a todos" muestra los 10 más recientes' : ''}`
+      : '';
+  }
+  if (!superFans.length) {
+    box.innerHTML = '<div class="small-note">Todavía no hay Super Fans. Se guardan solos cuando TikTok los avisa en tu LIVE, o agrégalos arriba.</div>';
+    return;
+  }
+  box.innerHTML = superFans
+    .map((f) => {
+      const tag = f.source === 'manual'
+        ? '<span class="mvp-src-tag">Agregado</span>'
+        : '<span class="mvp-src-tag is-live">LIVE</span>';
+      const since = new Date(f.addedAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+      const seen = f.timesSeen > 1 ? ` · visto ${f.timesSeen} veces` : '';
+      return `<div class="mvp-row">
+        <div class="mvp-row-left">${sfAvatar(f)}
+          <div class="mvp-row-info">
+            <strong>${escapeHtml(f.nickname)}${tag}</strong>
+            <span class="mvp-row-sub">${f.username ? '@' + escapeHtml(f.username) + ' · ' : ''}desde ${escapeHtml(since)}${seen}</span>
+          </div>
+        </div>
+        <div class="btn-row" style="align-items:center; flex-wrap:nowrap; gap:4px;">
+          <button class="btn btn-ghost btn-sm sf-show-btn" data-id="${escapeHtml(f.id)}" title="Mostrar su placa ahora en la pantalla del LIVE">📺</button>
+          <button class="btn btn-ghost btn-sm sf-del-btn" data-id="${escapeHtml(f.id)}" data-name="${escapeHtml(f.nickname)}" title="Quitar de la lista">✕</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+function sfMsg(text) {
+  const el = $('sf-msg');
+  if (el) el.textContent = text;
+}
+
+async function sfShow(body) {
+  try {
+    const res = await fetch('/api/superfans/show', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const d = await res.json();
+    sfMsg(res.ok ? (d.count > 1 ? `📺 Mostrando ${d.count} Super Fans en pantalla, uno tras otro.` : '📺 Mostrando su placa en pantalla.') : `⚠ ${d.error || 'No se pudo mostrar.'}`);
+  } catch {
+    sfMsg('❌ Sin conexión con el servidor.');
+  }
+}
+
+async function sfAdd() {
+  const input = $('sf-add-handle');
+  const handle = String(input?.value || '').trim();
+  if (!handle) return sfMsg('Escribe el @usuario de TikTok del Super Fan.');
+  sfMsg('⏳ Buscando en TikTok…');
+  try {
+    const res = await fetch('/api/superfans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: handle })
+    });
+    const d = await res.json();
+    if (!res.ok) return sfMsg(`⚠ ${d.error || 'No se pudo agregar.'}`);
+    if (input) input.value = '';
+    sfMsg(d.created ? `✅ ${d.entry.nickname} agregado a tus Super Fans.` : `✅ ${d.entry.nickname} ya estaba en la lista.`);
+  } catch {
+    sfMsg('❌ Sin conexión con el servidor.');
+  }
+}
+
+$('btn-sf-add')?.addEventListener('click', sfAdd);
+$('sf-add-handle')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') sfAdd();
+});
+$('btn-sf-show-all')?.addEventListener('click', () => sfShow({ all: true }));
+$('sf-list')?.addEventListener('click', async (e) => {
+  const showBtn = e.target.closest('.sf-show-btn');
+  if (showBtn) return sfShow({ id: showBtn.dataset.id });
+  const delBtn = e.target.closest('.sf-del-btn');
+  if (!delBtn) return;
+  if (!window.confirm(`¿Quitar a ${delBtn.dataset.name} de tus Super Fans?`)) return;
+  try {
+    const res = await fetch(`/api/superfans/${encodeURIComponent(delBtn.dataset.id)}`, { method: 'DELETE' });
+    sfMsg(res.ok ? `🗑 ${delBtn.dataset.name} quitado de la lista.` : '⚠ No se pudo quitar.');
+  } catch {
+    sfMsg('❌ Sin conexión con el servidor.');
+  }
+});
+$('sf-list')?.addEventListener('error', (e) => {
+  if (e.target?.tagName !== 'IMG') return;
+  sfNoPhoto.add(e.target.dataset.h);
+  e.target.remove();
+}, true);
+socket.on('superfans:update', (list) => {
+  superFans = Array.isArray(list) ? list : [];
+  renderSuperFans();
 });

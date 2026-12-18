@@ -17,6 +17,7 @@ import {
 } from './lib/storage.js';
 import { TikTokFanClubDetector } from './lib/tiktokDetector.js';
 import { LiveHistory, isValidTimeZone } from './lib/liveHistory.js';
+import { upsertSuperFan } from './lib/superFans.js';
 import {
   sanitizeHandle,
   lookupTikTokProfile,
@@ -198,6 +199,42 @@ function announceHistory() {
 setInterval(saveHistory, HISTORY_SAVE_MS).unref?.();
 setInterval(announceHistory, HISTORY_SHOW_MS).unref?.();
 
+// =========================================================================
+// SUPER FANS DEL CLUB: detectados por TikTok en el LIVE o agregados a mano (pestaña 💜 Super Fans)
+// =========================================================================
+function superFansList() {
+  if (!Array.isArray(appState.superFans)) appState.superFans = [];
+  return appState.superFans;
+}
+
+function emitSuperFans() {
+  io.emit('superfans:update', superFansList());
+}
+
+/** Datos de la placa de un Super Fan para mostrarlo en pantalla (misma alerta que un Super Fan nuevo). */
+async function superFanShowPayload(f) {
+  const base = {
+    userId: f.userId || '',
+    username: f.username || '',
+    nickname: f.nickname || f.username || 'SUPER FAN',
+    avatarUrl: f.username ? `/api/avatar/${encodeURIComponent(f.username)}` : ''
+  };
+  return {
+    id: `sf-show-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    ...base,
+    avatarUrl: await resolveSafeLiveAvatar(base),
+    kind: 'superfan',
+    months: 1,
+    level: 50,
+    badgeText: 'VIP',
+    label: 'SUPER FAN DEL CLUB',
+    subtitle: 'SUPER FAN DEL CLUB',
+    bannerText: '✦ SUPER FAN DEL CLUB ✦',
+    tierLabel: 'SUPER FAN EXCLUSIVO · LIVE',
+    footerText: '💜 ¡GRACIAS POR SER SUPER FAN! 💜'
+  };
+}
+
 function pushLog(entry) {
   recentLogs.unshift(entry);
   if (recentLogs.length > 60) recentLogs.pop();
@@ -245,6 +282,7 @@ function broadcastAllState() {
   io.emit('mvps:update', appState.mvps);
   io.emit('excluded:update', appState.excludedHandles || []);
   io.emit('history:update', appState.history.slice(0, 20));
+  io.emit('superfans:update', superFansList());
   emitGoogleStatus();
 }
 
@@ -681,6 +719,12 @@ async function emitBattleTop3(battlePayload) {
 
 detector.on('subscriberAlert', async (subEvent) => {
   addHistoryEvent('sub', { userId: subEvent.userId, kind: subEvent.kind, nickname: subEvent.nickname, username: subEvent.username });
+  if (subEvent.kind === 'superfan') {
+    const { created } = upsertSuperFan(superFansList(), subEvent, 'nuevo');
+    if (created) console.log(`[Super Fans] Guardado @${subEvent.username || subEvent.userId} (detectado en el LIVE)`);
+    persistAndSync();
+    emitSuperFans();
+  }
   if (!appState.config.enableSubscriberAlerts) return;
   const safeAvatar = await resolveSafeLiveAvatar(subEvent);
   const isSuper = subEvent.kind === 'superfan';
@@ -702,6 +746,59 @@ detector.on('subscriberAlert', async (subEvent) => {
 // =========================================================================
 app.get('/health', (_req, res) => {
   res.json({ ok: true, status: 'healthy', buildId: versionInfo.buildId });
+});
+
+// Super Fans (pestaña 💜 Super Fans del Studio)
+app.get('/api/superfans', (_req, res) => {
+  res.json({ ok: true, superFans: superFansList() });
+});
+
+app.post('/api/superfans', async (req, res) => {
+  const handle = sanitizeHandle(req.body?.username || '').toLowerCase();
+  if (!handle) return res.status(400).json({ ok: false, error: 'Escribe el @usuario de TikTok del Super Fan.' });
+  const customNick = String(req.body?.nickname || '').trim();
+  const profile = await lookupTikTokProfile(handle).catch(() => ({ found: false }));
+  const nickname = Array.from(customNick || profile?.nickname || handle).slice(0, 40).join('');
+  const { entry, created } = upsertSuperFan(superFansList(), { username: handle, nickname }, 'manual');
+  persistAndSync();
+  emitSuperFans();
+  res.json({ ok: true, created, entry, profileFound: Boolean(profile?.found), superFans: superFansList() });
+});
+
+app.delete('/api/superfans/:id', (req, res) => {
+  const list = superFansList();
+  const idx = list.findIndex((f) => f.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ ok: false, error: 'Ese Super Fan ya no está en la lista.' });
+  list.splice(idx, 1);
+  persistAndSync();
+  emitSuperFans();
+  res.json({ ok: true, superFans: list });
+});
+
+// Mostrar en pantalla un Super Fan (id) o todos (all: true, los 10 más recientes)
+app.post('/api/superfans/show', async (req, res) => {
+  const list = superFansList();
+  const picked = req.body?.all ? list.slice(0, 10) : list.filter((f) => f.id === req.body?.id);
+  if (picked.length === 0) {
+    return res.status(404).json({ ok: false, error: req.body?.all ? 'Todavía no hay Super Fans guardados.' : 'Ese Super Fan ya no está en la lista.' });
+  }
+  for (const f of picked) io.emit('fanclub:subscriber', await superFanShowPayload(f));
+  addHistoryEvent('show', { category: 'superfan', source: 'studio', names: picked.slice(0, 3).map((f) => f.nickname) });
+  res.json({ ok: true, count: picked.length });
+});
+
+// Mostrar AHORA la placa de un MVP en todas las pantallas (botón 📺 de la pestaña MVPs)
+app.post('/api/mvps/:id/show', (req, res) => {
+  const m = appState.mvps.find((x) => x.id === req.params.id);
+  if (!m) return res.status(404).json({ ok: false, error: 'Ese MVP ya no está en la lista.' });
+  if (appState.config.isPoweredOn === false) {
+    return res.status(409).json({ ok: false, error: 'La pantalla está apagada. Enciéndela primero.' });
+  }
+  if (appState.config.showMvpDefault === false) {
+    return res.status(409).json({ ok: false, error: 'Los MVP están ocultos. Activa "Mostrar MVPs" en la pestaña 3D.' });
+  }
+  io.emit('showcase:show-mvp', { id: m.id });
+  res.json({ ok: true, nickname: m.nickname });
 });
 
 // Historial de LIVES (pestaña 📅 Historial del Studio)
@@ -1605,6 +1702,16 @@ app.post('/api/live/trigger', async (req, res) => {
     }
     const isSuper = category === 'superfan';
     const recent = detector.getLiveStats().recentSubscribers.find((s) => (isSuper ? s.kind === 'superfan' : true));
+    if (isSuper && !simulate && !recent) {
+      const saved = superFansList()[0];
+      if (!saved) {
+        const msg = 'Todavía no hay Super Fans guardados. Agrégalos en Studio › 💜 Super Fans.';
+        if (source === 'voice') io.emit('voice:feedback', { ok: false, message: msg });
+        return res.status(404).json({ ok: false, error: msg });
+      }
+      io.emit('fanclub:subscriber', await superFanShowPayload(saved));
+      return res.json({ ok: true, category });
+    }
     const base = (!simulate && recent) ? recent : {
       id: `sub-sim-${Date.now()}`,
       nickname: isSuper ? 'ASTRID GALAXY' : 'SOFIA ROYAL',
@@ -1710,6 +1817,7 @@ io.on('connection', async (socket) => {
     history: appState.history.slice(0, 20),
     logs: recentLogs.slice(0, 30),
     liveStats: detector.getLiveStats(),
+    superFans: superFansList(),
     google: googleSync.getPublicStatus(baseUrl),
     localUrls: getLocalIPs().map((ip) => `http://${ip}:${PORT}`)
   });

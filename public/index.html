@@ -142,6 +142,7 @@
       <button class="tab-btn" data-tab="cloud">☁️ Nube</button>
       <button class="tab-btn" data-tab="test">🚀 Probar</button>
       <button class="tab-btn" data-tab="history">📅 Historial</button>
+      <button class="tab-btn" data-tab="superfans">💜 Super Fans</button>
     </nav>
 
     <div class="studio-body">
@@ -682,6 +683,22 @@
           <input id="hist-search" class="input hist-search" type="search" placeholder="Buscar por nombre o @usuario…" autocomplete="off" />
           <div id="hist-body" class="hist-body"><div class="small-note">Cargando historial…</div></div>
           <button id="hist-refresh" class="btn btn-ghost btn-sm">🔄 Actualizar</button>
+        </div>
+      </section>
+
+      <!-- TAB 8: SUPER FANS (los que TikTok avisa en el LIVE + los agregados a mano) -->
+      <section class="tab-panel" data-panel="superfans">
+        <div class="box">
+          <h3>💜 Super Fans del Club</h3>
+          <p class="small-note">Cuando TikTok avisa en tu LIVE que alguien es <strong>Super Fan</strong>, se guarda aquí solo. Los que ya eran Super Fans antes, agrégalos a mano. Toca <strong>📺</strong> para mostrar su placa en la pantalla del LIVE.</p>
+          <div class="btn-row">
+            <input id="sf-add-handle" class="input" type="text" placeholder="@usuario de TikTok" style="flex:1" autocomplete="off" />
+            <button id="btn-sf-add" class="btn btn-primary btn-sm sf-add-btn">➕ Agregar</button>
+          </div>
+          <p id="sf-msg" class="form-msg"></p>
+          <button id="btn-sf-show-all" class="btn btn-pink">📺 Mostrar a todos en pantalla</button>
+          <div id="sf-count" class="small-note sf-count"></div>
+          <div id="sf-list" class="mvp-list"></div>
         </div>
       </section>
     </div>

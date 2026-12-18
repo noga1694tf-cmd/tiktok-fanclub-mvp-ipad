@@ -862,3 +862,8 @@ body.mirror-plates #three-canvas { transform: scaleX(-1); }
 .hist-val { font-weight: 900; color: #fff; white-space: nowrap; }
 .hist-time { min-width: 40px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .hist-empty { padding: 10px; color: var(--muted); font-size: 12px; text-align: center; }
+
+/* ===== Super Fans (pestaña 💜 Super Fans) ===== */
+.sf-avatar { width: 34px; height: 34px; font-size: 13px; }
+.sf-add-btn { flex: 0 0 auto; }
+.sf-count { margin: 6px 0 4px; }

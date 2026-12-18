@@ -1,5 +1,9 @@
 /**
- * Asistente por Voz estilo Alexa ("Lays") v3 — Anti-Ruido, Solo Voz Humana y Cero Duplicados.
+ * Asistente por Voz estilo Alexa ("Lays") v4 — Anti-Ruido, Solo Voz Humana y Cero Duplicados.
+ *
+ * v4 (la streamer habla mucho): Safari escribe "Lays" como "las", "les", "life"… que son palabras de cualquier
+ * conversación. Esas solo cuentan si justo después viene un comando claro ("las top tap tap"); el comando tiene que
+ * venir pegado a "Lays" (no en cualquier parte de la frase) y se revisan TODAS las veces que dijo "Lays", no solo la última.
  *
  * Mejoras clave v3:
  * 1. Solicita micrófono con Cancelación de Eco + Supresión de Ruido por hardware (echoCancellation,
@@ -111,34 +115,66 @@ function voiceProblem(code) {
   return { code, ...(VOICE_PROBLEMS[code] || { title: 'El micrófono falló', help: 'Toca para reintentar.' }) };
 }
 
+// Palabras de los comandos que se usan para validar lo que viene justo después de una palabra clave débil
+const TOP_WORDS = new Set(['top', 'tops']);
+const TECNO_WORDS = new Set(['tecno', 'techno', 'tekno', 'tecnico', 'tecnica', 'tectno', 'rave', 'reiv', 'reive', 'reibe']);
+const OFF_WORDS = new Set(['quitar', 'quita', 'quitale', 'desactivar', 'desactiva', 'apagar', 'apaga', 'parar', 'detener', 'deten']);
+// Comandos que pueden ser el principio de otro ("Lays quitar…" → "Lays quitar tecno"): con texto parcial se esperan 2 palabras más
+const NEEDS_LOOKAHEAD = new Set(['club', 'next', 'power-off', 'power-on']);
+// Solo se buscan palabras clave entre las últimas palabras oídas (Safari junta todo en una frase que crece sin parar)
+const RECENT_WORDS = 14;
+const STRONG_WINDOW = 6;
+const WEAK_WINDOW = 5;
+const ARMED_WINDOW = 4;
+
 function buildWakeConfig(wakeWord, extraAliases = '') {
   const clean = normalizeSpeech(wakeWord) || 'lays';
   const strong = new Set([clean]);
-  const contextual = new Set();
+  const weak = new Set();
+  const weakPairs = new Set();
 
   if (isLaysFamily(clean)) {
+    // Formas en que se escribe "Lays" que NO son palabras del español: basta con oírlas
     for (const w of [
       'lays', 'leis', 'lais', 'lice', 'lies', 'laiz', 'leiz', 'lize',
-      'lace', 'laze', 'leyes', 'laice', 'leice', 'leys', 'lasy', 'leisy',
+      'lace', 'laze', 'laice', 'leice', 'leys', 'lasy', 'leisy',
       'laysi', 'lys', 'lase', 'laise', 'leise', 'lyce', 'lyse', 'lairs',
       'laes', 'laiss', 'leiss', 'blays', 'plays', 'place'
     ]) {
       strong.add(w);
     }
+    // Formas que SÍ son palabras de una conversación ("las batallas", "les di regalo", "varias veces", "el live"):
+    // solo valen si justo después viene "top", "modo tecno", "super fan"…
     for (const w of [
-      'likes', 'like', 'lights', 'light', 'lites', 'lite', 'life', 'laif',
-      'live', 'lives', 'ley', 'lei', 'les', 'luis', 'lewis', 'lisa', 'liz', 'ice', 'ais', 'eyes', 'nice', 'veces'
+      'las', 'les', 'leyes', 'lay', 'lai', 'ley', 'lei', 'likes', 'like', 'lights', 'light', 'lites', 'lite',
+      'life', 'laif', 'live', 'lives', 'luis', 'lewis', 'lisa', 'liz', 'ice', 'ais', 'eyes', 'nice', 'veces'
     ]) {
-      contextual.add(w);
+      weak.add(w);
     }
+    for (const p of ['la is', 'la es', 'le is', 'le es']) weakPairs.add(p);
   }
 
   for (const part of String(extraAliases || '').split(/[,;]+/)) {
     const p = normalizeSpeech(part);
-    if (p && p.length >= 2) strong.add(p);
+    if (p && p.length >= 2) {
+      strong.add(p);
+      weak.delete(p);
+    }
   }
 
-  return { clean, strong, contextual };
+  return { clean, strong, weak, weakPairs };
+}
+
+/** ¿Lo que viene justo después de una palabra clave débil ("las", "les", "life"…) es de verdad un comando? */
+function weakFollowUpOk(w) {
+  const [a, b, c] = w;
+  if (!a) return false;
+  if (TOP_WORDS.has(a)) return true;
+  if (a === 'modo' && TECNO_WORDS.has(b)) return true;
+  if (OFF_WORDS.has(a) && (TECNO_WORDS.has(b) || (b === 'modo' && TECNO_WORDS.has(c)))) return true;
+  if (a === 'superfan' || a === 'superfans' || (a === 'super' && (b === 'fan' || b === 'fans'))) return true;
+  if (a === 'club' || (a === 'volver' && b === 'al' && c === 'club')) return true;
+  return false;
 }
 
 export class LaysVoiceAssistant {
@@ -606,38 +642,80 @@ export class LaysVoiceAssistant {
     }
   }
 
-  extractAfterWakeWord(normText) {
-    const { clean, strong, contextual } = buildWakeConfig(this.wakeWord, this.extraAliases);
-    const words = normText.split(' ').filter(Boolean);
-    if (words.length === 0) return { matched: false, strength: 'none', rest: '' };
-
-    if (isLaysFamily(clean)) {
-      for (let i = 0; i < words.length - 1; i++) {
-        const pair = `${words[i]} ${words[i + 1]}`;
-        if (pair === 'la is' || pair === 'la es' || pair === 'le is' || pair === 'le es') {
-          return { matched: true, strength: 'strong', rest: words.slice(i + 2).join(' ') };
-        }
-      }
-    }
-
-    for (let i = words.length - 1; i >= 0; i--) {
+  /** Todas las veces que aparece la palabra clave (fuerte o débil) entre las últimas palabras oídas. */
+  findWakeHits(words) {
+    const { clean, strong, weak, weakPairs } = buildWakeConfig(this.wakeWord, this.extraAliases);
+    const multi = [...strong].filter((p) => p.includes(' '));
+    const hits = [];
+    const from = Math.max(0, words.length - RECENT_WORDS);
+    for (let i = from; i < words.length; i++) {
       const w = words[i];
-      if (strong.has(w)) {
-        return { matched: true, strength: 'strong', rest: words.slice(i + 1).join(' ') };
-      }
-      if (clean.length >= 4 && Math.abs(w.length - clean.length) <= 1 && levenshtein(w, clean) <= 1) {
-        return { matched: true, strength: 'strong', rest: words.slice(i + 1).join(' ') };
-      }
-      // Si la música tecno está sonando fuerte, ignorar alias flojos contextuales para evitar falsos disparos por letras de canciones!
-      if (!this.musicPlaying && contextual.has(w)) {
-        const rest = words.slice(i + 1).join(' ');
-        if (rest.length >= 3) {
-          return { matched: true, strength: 'contextual', rest };
-        }
+      const pair = i + 1 < words.length ? `${w} ${words[i + 1]}` : '';
+      const phrase = multi.find((p) => words.slice(i, i + p.split(' ').length).join(' ') === p);
+      if (phrase) {
+        hits.push({ at: i, next: i + phrase.split(' ').length, strength: 'strong' });
+      } else if (strong.has(w)) {
+        hits.push({ at: i, next: i + 1, strength: 'strong' });
+      } else if (pair && weakPairs.has(pair)) {
+        hits.push({ at: i, next: i + 2, strength: 'weak' });
+        i++;
+      } else if (weak.has(w) || (clean.length >= 4 && Math.abs(w.length - clean.length) <= 1 && levenshtein(w, clean) <= 1)) {
+        // Parecidas a la palabra clave por una letra ("las" ↔ "lays"): débiles
+        hits.push({ at: i, next: i + 1, strength: 'weak' });
       }
     }
+    return hits;
+  }
 
-    return { matched: false, strength: 'none', rest: '' };
+  /**
+   * El comando tiene que empezar JUSTO después de la palabra clave: se prueba palabra por palabra
+   * y gana la primera intención que aparece ("top donadores de la batalla" → donadores).
+   * Devuelve la intención, { pending: true } si con texto parcial aún puede cambiar, o null.
+   */
+  firstIntent(words, isFinal) {
+    for (let j = 1; j <= words.length; j++) {
+      const intent = this.parseIntent(words.slice(0, j).join(' '));
+      if (!intent) continue;
+      if (NEEDS_LOOKAHEAD.has(intent.action)) {
+        const ahead = Math.min(j + 2, words.length);
+        if (ahead < j + 2 && !isFinal) return { pending: true };
+        return this.parseIntent(words.slice(0, ahead).join(' ')) || intent;
+      }
+      return intent;
+    }
+    return null;
+  }
+
+  /**
+   * Busca "Lays" + comando en lo último que se oyó.
+   * → { intent } si hay comando, { arm, armMs } si dijo "Lays" sola (esperar el comando), o null.
+   */
+  matchCommand(normText, isFinal) {
+    const words = normText.split(' ').filter(Boolean);
+    if (!words.length) return null;
+    const hits = this.findWakeHits(words);
+    let arm = null;
+    // De la más reciente a la más antigua: si una no trae comando se prueba la anterior
+    for (let h = hits.length - 1; h >= 0; h--) {
+      const hit = hits[h];
+      const stop = h + 1 < hits.length ? hits[h + 1].at : words.length;
+      const after = words.slice(hit.next, stop);
+      if (hit.strength === 'weak') {
+        if (!weakFollowUpOk(after)) continue;
+        const intent = this.firstIntent(after.slice(0, WEAK_WINDOW), isFinal);
+        if (intent?.pending) return null;
+        if (intent) return { intent };
+        // "las top" y nada más todavía: esperar el resto un momento
+        if (!arm && after.length === 1 && TOP_WORDS.has(after[0])) arm = { armMs: 4500 };
+        continue;
+      }
+      const intent = this.firstIntent(after.slice(0, STRONG_WINDOW), isFinal);
+      if (intent?.pending) return null;
+      if (intent) return { intent };
+      // "Lays" sola (o "Lays top"): esperar el comando
+      if (!arm && after.length <= 2) arm = { armMs: after.length ? 5500 : 6500 };
+    }
+    return arm ? { arm: true, armMs: arm.armMs } : null;
   }
 
   parseIntent(commandText) {
@@ -673,7 +751,7 @@ export class LaysVoiceAssistant {
       return { action: 'donors', count, simulate, label: count === 1 ? 'Top #1 Donador' : 'Top 3 Donadores (3 → 2 → 1)' };
     }
     // 3. Top Tap Tap / Likes
-    if (/\b(tap|taps|taptap|tapa|like|likes|me\s*gusta|corazones|corazon)\b/.test(t)) {
+    if (/\b(tap|taps|taptap|tapa|tapas|tab|tabs|like|likes|me\s*gusta|corazones|corazon)\b/.test(t) || /\btop\s+top\b/.test(t)) {
       return { action: 'taptap', count, simulate, label: count === 1 ? 'Top #1 Tap Tap' : 'Top 3 Tap Tap (3 → 2 → 1)' };
     }
     // 4. Top Más Activo del Chat
@@ -708,33 +786,23 @@ export class LaysVoiceAssistant {
     const norm = normalizeSpeech(rawText);
     if (!norm) return false;
 
-    const wake = this.extractAfterWakeWord(norm);
     const isArmed = Date.now() < this.armedUntil;
+    const found = this.matchCommand(norm, isFinal);
+    let intent = found?.intent || null;
 
-    let commandPart = '';
-    if (wake.matched) {
-      commandPart = wake.rest;
-      if (!commandPart) {
-        if (wake.strength === 'strong' && (isFinal || !isArmed)) {
-          this.armWindow(6500);
-        }
-        return false;
-      }
-    } else if (isArmed) {
-      commandPart = norm;
-    } else {
-      return false;
+    if (!intent && isArmed) {
+      // Ya dijo "Lays" hace un momento: el comando tiene que ser lo primero que dice después
+      // (lo que sigue a la última "Lays" de esta frase, o el principio de una frase nueva)
+      const words = norm.split(' ');
+      const strongHits = this.findWakeHits(words).filter((x) => x.strength === 'strong');
+      const tail = strongHits.length ? words.slice(strongHits[strongHits.length - 1].next) : words;
+      const armedIntent = this.firstIntent(tail.slice(0, ARMED_WINDOW), isFinal);
+      if (armedIntent?.pending) return false;
+      intent = armedIntent;
     }
 
-    const intent = this.parseIntent(commandPart);
     if (!intent) {
-      if (wake.matched && wake.strength === 'strong' && (isFinal || !isArmed)) {
-        this.armWindow(5500);
-      }
-      return false;
-    }
-
-    if (wake.matched && wake.strength === 'contextual' && intent.action === 'taptap' && !/\b(top|tap|corazon|me\s*gusta)\b/.test(commandPart)) {
+      if (found?.arm && (isFinal || !isArmed)) this.armWindow(found.armMs);
       return false;
     }
 

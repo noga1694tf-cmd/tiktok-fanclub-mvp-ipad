@@ -3868,7 +3868,8 @@ export class BlenderPlaqueEngine {
     this.canvas.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'mouse' || e.buttons > 0) {
         const rect = this.canvas.getBoundingClientRect();
-        const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+        const rawNx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+        const nx = this.mirrored ? -rawNx : rawNx; // el lienzo está volteado en Modo Espejo
         const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
         this.pointerActive = true;
         this.pointerRy = Math.max(-1, Math.min(1, nx)) * 0.38;
@@ -3877,6 +3878,11 @@ export class BlenderPlaqueEngine {
     });
     this.canvas.addEventListener('pointerleave', () => { this.pointerActive = false; });
     this.canvas.addEventListener('pointerup', () => { this.pointerActive = false; });
+  }
+
+  // Modo Espejo: el lienzo se voltea con CSS; aquí solo se corrige la dirección del arrastre
+  setMirrored(active) {
+    this.mirrored = Boolean(active);
   }
 
   setFullscreenPure(active) {

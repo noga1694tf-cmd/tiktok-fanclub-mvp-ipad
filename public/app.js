@@ -75,6 +75,7 @@ let config = {
   showStarGlints: true,
   showHoloFoil: true,
   cleanCameraMode: false,
+  mirrorPlates: false,
   soundEnabled: true,
   autoPromoteMvpLevel: 30,
   autoReloadOnUpdate: false,
@@ -794,6 +795,10 @@ function applyConfig(nextCfg) {
   sound.enabled = Boolean(config.soundEnabled);
   engine.setSpeed(config.motionSpeed);
   document.body.classList.toggle('clean-camera', Boolean(config.cleanCameraMode));
+  // Modo Espejo: solo el lienzo 3D se voltea (HUD, Studio y textos quedan normales)
+  document.body.classList.toggle('mirror-plates', Boolean(config.mirrorPlates));
+  engine.setMirrored(Boolean(config.mirrorPlates));
+  if ($('btn-hud-mirror')) $('btn-hud-mirror').classList.toggle('mirror-on', Boolean(config.mirrorPlates));
 
   if (config.tiktokUsername) {
     if (!$('cfg-username').value) $('cfg-username').value = config.tiktokUsername;
@@ -880,6 +885,7 @@ function applyConfig(nextCfg) {
   if ($('cfg-show-smoke')) $('cfg-show-smoke').checked = Boolean(config.showSmoke);
   $('cfg-sound').checked = Boolean(config.soundEnabled);
   $('cfg-clean-cam').checked = Boolean(config.cleanCameraMode);
+  if ($('cfg-mirror-plates')) $('cfg-mirror-plates').checked = Boolean(config.mirrorPlates);
   if ($('cfg-auto-reload')) $('cfg-auto-reload').checked = Boolean(config.autoReloadOnUpdate);
   if ($('cfg-auto-battle')) $('cfg-auto-battle').checked = config.autoBattleTop3 !== false;
   if ($('cfg-top3-style')) $('cfg-top3-style').value = config.top3DisplayStyle === 'sequence' ? 'sequence' : 'podium';
@@ -1410,6 +1416,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+if ($('btn-hud-mirror')) $('btn-hud-mirror').addEventListener('click', () => patchConfig({ mirrorPlates: !config.mirrorPlates }));
 if ($('btn-hud-fullscreen')) $('btn-hud-fullscreen').addEventListener('click', () => (isFullscreenPure ? exitPureFullscreen() : enterPureFullscreen()));
 if ($('btn-studio-fullscreen')) $('btn-studio-fullscreen').addEventListener('click', () => enterPureFullscreen());
 
@@ -1643,6 +1650,7 @@ $('cfg-scale').addEventListener('change', (e) => patchConfig({ plaqueScale: pars
   ['cfg-cap-auto-flip', 'capsuleAutoFlip'],
   ['cfg-sound', 'soundEnabled'],
   ['cfg-clean-cam', 'cleanCameraMode'],
+  ['cfg-mirror-plates', 'mirrorPlates'],
   ['cfg-auto-reload', 'autoReloadOnUpdate'],
   ['cfg-auto-battle', 'autoBattleTop3'],
   ['cfg-enable-donors', 'enableDonorsRanking'],

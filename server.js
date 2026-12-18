@@ -845,6 +845,7 @@ app.post('/api/config', (req, res) => {
     'showStarGlints',
     'showHoloFoil',
     'cleanCameraMode',
+    'mirrorPlates',
     'soundEnabled',
     'autoReloadOnUpdate',
     'capsulePartAnim',

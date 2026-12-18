@@ -2456,7 +2456,7 @@ function sendClientTimeZone() {
 sendClientTimeZone();
 socket.on('connect', sendClientTimeZone);
 
-const historyUi = { sessions: [], currentId: '', selectedId: '', record: null, filter: 'summary', search: '', lastReloadAt: 0 };
+const historyUi = { sessions: [], currentId: '', selectedId: '', record: null, sig: '', filter: 'summary', search: '', lastReloadAt: 0 };
 const HIST_TOPS = {
   taptap: { key: 'tappers', unit: 'taps', title: '❤️ Top Tap Tap · todo el LIVE' },
   donors: { key: 'donors', unit: 'monedas', title: '💎 Top Donadores · todo el LIVE' },
@@ -2666,9 +2666,15 @@ async function loadHistoryRecord(id) {
     const res = await fetch(`/api/history/${encodeURIComponent(id)}`);
     const d = await res.json();
     if (historyUi.selectedId !== id) return; // eligió otra fecha mientras cargaba
-    historyUi.record = d.ok ? d.record : null;
+    historyUi.lastReloadAt = Date.now();
+    const record = d.ok ? d.record : null;
+    const sig = JSON.stringify(record);
+    if (record && sig === historyUi.sig) return; // nada nuevo: no redibujar (sin parpadeos)
+    historyUi.sig = sig;
+    historyUi.record = record;
   } catch {
     historyUi.record = null;
+    historyUi.sig = '';
   }
   historyUi.lastReloadAt = Date.now();
   renderHistoryInfo();
@@ -2712,11 +2718,18 @@ $('hist-search')?.addEventListener('input', (e) => {
   historyUi.search = e.target.value;
   renderHistoryBody();
 });
-// LIVE en curso: se actualiza solo mientras la pestaña está abierta
+// LIVE en curso: el servidor avisa cada ~2 s si hubo algo nuevo y la pestaña abierta se actualiza sola
+// (como mucho una vez cada 1,5 s; el último aviso nunca se pierde)
+let histReloadTimer = null;
 socket.on('history:changed', ({ id } = {}) => {
   if (!isHistoryTabVisible()) return;
-  if (id && id !== historyUi.selectedId && historyUi.sessions.some((sess) => sess.id === id)) return;
-  if (Date.now() - historyUi.lastReloadAt < 5000) return;
-  if (!historyUi.sessions.some((sess) => sess.id === id)) loadHistoryList();
-  else loadHistoryRecord(historyUi.selectedId);
+  const known = historyUi.sessions.some((sess) => sess.id === id);
+  if (id && known && id !== historyUi.selectedId) return; // está mirando otro LIVE
+  clearTimeout(histReloadTimer);
+  const wait = Math.max(0, 1500 - (Date.now() - historyUi.lastReloadAt));
+  histReloadTimer = setTimeout(() => {
+    if (!isHistoryTabVisible()) return;
+    if (known) loadHistoryRecord(historyUi.selectedId);
+    else loadHistoryList();
+  }, wait);
 });

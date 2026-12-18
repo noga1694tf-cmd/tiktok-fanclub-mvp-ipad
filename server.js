@@ -103,7 +103,13 @@ const detector = new TikTokFanClubDetector({ debug: DEBUG_EVENTS });
 // HISTORIAL DE CADA LIVE: tops completos (de todo el LIVE) + lo que pasó, guardado en la cuenta
 // =========================================================================
 const liveHistory = new LiveHistory(() => appState, () => appState.config.timeZone);
-let historyDirty = false;
+// Tres "pendientes" separados: copiar los contadores al historial (en memoria, barato), avisar a la pestaña
+// abierta (cada 2 s, casi en tiempo real) y guardar en disco + nube (cada 15 s, para no saturar Supabase).
+let historyStale = false; // los contadores cambiaron y el historial en memoria aún no lo tiene
+let historyUnsaved = false; // el historial cambió y aún no se guardó (disco + nube)
+let historyUnshown = false; // el historial cambió y la pestaña Historial aún no se enteró
+const HISTORY_SHOW_MS = 2000;
+const HISTORY_SAVE_MS = 15000;
 let historyOwnedId = ''; // LIVE que este servidor ya tiene en sus contadores (para no sumarlo dos veces)
 
 function historyAccount() {
@@ -130,7 +136,14 @@ function onLiveConnectedForHistory() {
     historyOwnedId = record.id;
     console.log(`[Historial] Nuevo LIVE de @${account} (${record.date})`);
   }
-  historyDirty = true;
+  historyUnsaved = true;
+  historyUnshown = true;
+}
+
+function markHistoryActivity() {
+  historyStale = true;
+  historyUnsaved = true;
+  historyUnshown = true;
 }
 
 /** LIVE en curso que este servidor está contando (o null si no hay ninguno). */
@@ -146,26 +159,44 @@ function addHistoryEvent(type, data) {
     if (!record) return;
     const { userId, ...rest } = data || {};
     liveHistory.addEvent(record, type, rest);
-    historyDirty = true;
+    markHistoryActivity();
   } catch (err) {
     console.warn('[Historial] No se pudo anotar el evento:', err?.message || err);
   }
 }
 
-/** Cada 45 s (y al ocurrir algo importante) se copian los tops completos al historial y se guarda. */
-function flushHistory() {
-  if (!historyDirty) return;
-  historyDirty = false;
+/** Copia los tops completos del LIVE al historial (solo en memoria). Devuelve el LIVE en curso o null. */
+function syncHistorySnapshot() {
   const record = currentHistoryRecord();
-  if (!record) return;
+  if (!record || !historyStale) return record;
+  historyStale = false;
   const full = detector.getFullStats(100);
-  const hasData = full.totals.totalLikes || full.totals.totalCoins || full.totals.totalMessages || record.events.length;
-  if (!hasData) return;
-  liveHistory.snapshotStats(record, full);
-  persistAndSync();
-  io.emit('history:changed', { id: record.id });
+  if (full.totals.totalLikes || full.totals.totalCoins || full.totals.totalMessages) {
+    liveHistory.snapshotStats(record, full);
+  }
+  return record;
 }
-setInterval(flushHistory, 45000).unref?.();
+
+/** Guarda el historial en disco y en la nube (cada 15 s, y al instante tras una batalla, un reinicio o un cambio de cuenta). */
+function saveHistory() {
+  if (!historyUnsaved) return;
+  historyUnsaved = false;
+  const record = syncHistorySnapshot();
+  if (!record) return;
+  const t = record.totals;
+  if (!(t.likes || t.coins || t.messages || record.events.length)) return;
+  persistAndSync();
+}
+
+/** Avisa a las pestañas Historial abiertas (cada 2 s si hubo algo nuevo): así el LIVE en curso se ve casi en tiempo real. */
+function announceHistory() {
+  if (!historyUnshown) return;
+  historyUnshown = false;
+  const record = syncHistorySnapshot();
+  if (record) io.emit('history:changed', { id: record.id });
+}
+setInterval(saveHistory, HISTORY_SAVE_MS).unref?.();
+setInterval(announceHistory, HISTORY_SHOW_MS).unref?.();
 
 function pushLog(entry) {
   recentLogs.unshift(entry);
@@ -574,13 +605,14 @@ async function emitLiveRankingSequence(category, { count = 3, simulate = false, 
 
 detector.on('liveStats', (stats) => {
   io.emit('live:stats', stats);
-  historyDirty = true;
+  markHistoryActivity();
 });
 
 // Se va a leer OTRA cuenta: guardar antes lo que llevaba el LIVE anterior
 detector.on('liveStatsWillReset', () => {
-  historyDirty = true;
-  flushHistory();
+  historyStale = true;
+  historyUnsaved = true;
+  saveHistory();
 });
 
 // Límite de espera por foto al armar el Top 3: si una foto tarda, se muestra igual con la foto por proxy
@@ -613,7 +645,7 @@ detector.on('battleFinished', async (battlePayload) => {
         rivalScore: battlePayload.rivalScore,
         top3: battlePayload.top3
       });
-      flushHistory();
+      saveHistory();
     }
     if (!battlePayload?.top3?.length) return;
     await emitBattleTop3(battlePayload);
@@ -674,15 +706,12 @@ app.get('/health', (_req, res) => {
 
 // Historial de LIVES (pestaña 📅 Historial del Studio)
 app.get('/api/history', (_req, res) => {
-  flushHistory();
+  syncHistorySnapshot();
   res.json({ ok: true, account: historyAccount(), currentId: currentHistoryRecord()?.id || '', sessions: liveHistory.summaries() });
 });
 
 app.get('/api/history/:id', (req, res) => {
-  if (currentHistoryRecord()?.id === req.params.id) {
-    historyDirty = true;
-    flushHistory();
-  }
+  if (currentHistoryRecord()?.id === req.params.id) syncHistorySnapshot();
   const record = liveHistory.get(req.params.id);
   if (!record) return res.status(404).json({ ok: false, error: 'Ese LIVE no está en el historial.' });
   res.json({ ok: true, record: { ...record, isOpen: liveHistory.isOpen(record) } });
@@ -1487,8 +1516,9 @@ app.get('/api/live/stats', (_req, res) => {
 
 app.post('/api/live/reset', (_req, res) => {
   // Lo que llevaba el LIVE se queda en el Historial; desde ahora se cuenta como un LIVE nuevo
-  historyDirty = true;
-  flushHistory();
+  historyStale = true;
+  historyUnsaved = true;
+  saveHistory();
   const open = liveHistory.latestFor(historyAccount());
   if (open && liveHistory.isOpen(open)) open.closed = true;
   detector.resetLiveStats();

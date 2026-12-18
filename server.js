@@ -18,6 +18,8 @@ import {
 import { TikTokFanClubDetector } from './lib/tiktokDetector.js';
 import { LiveHistory, isValidTimeZone } from './lib/liveHistory.js';
 import { upsertSuperFan } from './lib/superFans.js';
+import { readCachedAvatarDataUrl, restoreCachedAvatar, fetchAvatarDataUrl } from './lib/tiktokProfile.js';
+import { sanitizeLivePhotos } from './lib/storage.js';
 import {
   sanitizeHandle,
   lookupTikTokProfile,
@@ -372,7 +374,10 @@ async function upsertMvpFromLive(fan) {
   if (knownIdx >= 0) {
     const leveledUp = fanLevel > Number(appState.mvps[knownIdx].level || 0);
     const lastSync = liveMvpLastSync.get(syncKey) || 0;
-    if (!leveledUp && Date.now() - lastSync < LIVE_MVP_REFRESH_MS) return;
+    // Si todavía no tiene su foto del LIVE guardada, se intenta cada minuto (no cada 10) mientras siga en el LIVE
+    const missingPhoto = cleanHandle && fan.avatarUrl && !hasCustomPhoto(appState.mvps[knownIdx]) && !hasLivePhoto(cleanHandle);
+    const waitMs = missingPhoto ? LIVE_PHOTO_MISSING_RETRY_MS : LIVE_MVP_REFRESH_MS;
+    if (!leveledUp && Date.now() - lastSync < waitMs) return;
   }
 
   liveMvpLastSync.set(syncKey, Date.now());
@@ -389,6 +394,54 @@ async function upsertMvpFromLive(fan) {
   }
 }
 
+// =========================================================================
+// FOTOS DEL LIVE QUE NO SE PIERDEN
+// La foto que llega en el LIVE se guarda en disco, pero Render borra el disco en cada reinicio y hay perfiles
+// que TikTok no deja ver sin iniciar sesión (ej. @lex_sempiternal con "limitación de espectadores"): ahí la foto
+// no se podía volver a bajar. Ahora se guarda también una copia chica en el estado y en el respaldo de la cuenta.
+// =========================================================================
+const LIVE_PHOTO_MAX_BYTES = 64 * 1024;
+const LIVE_PHOTO_MISSING_RETRY_MS = 60 * 1000;
+
+function livePhotosMap() {
+  if (!appState.livePhotos || typeof appState.livePhotos !== 'object') appState.livePhotos = {};
+  return appState.livePhotos;
+}
+
+/**
+ * Guarda (o actualiza) la copia de la foto de este @: la que ya quedó en disco o, si esa es muy pesada
+ * (la grande de 720 px), la mediana del mismo evento del LIVE. true si cambió algo.
+ */
+async function rememberLivePhoto(handle, smallRemoteUrl = '') {
+  const key = sanitizeHandle(handle).toLowerCase();
+  if (!key) return false;
+  let dataUrl = readCachedAvatarDataUrl(key, LIVE_PHOTO_MAX_BYTES);
+  if (!dataUrl && smallRemoteUrl) dataUrl = await fetchAvatarDataUrl(smallRemoteUrl, LIVE_PHOTO_MAX_BYTES);
+  if (!dataUrl) return false;
+  const map = livePhotosMap();
+  if (map[key]?.dataUrl === dataUrl) return false;
+  map[key] = { dataUrl, at: Date.now() };
+  // Solo se guardan las de los MVP que siguen en la lista (y como mucho 120)
+  const mvpHandles = new Set(appState.mvps.map((m) => sanitizeHandle(m.username || '').toLowerCase()).filter(Boolean));
+  mvpHandles.add(key);
+  for (const k of Object.keys(map)) if (!mvpHandles.has(k)) delete map[k];
+  appState.livePhotos = sanitizeLivePhotos(map);
+  return true;
+}
+
+function hasLivePhoto(handle) {
+  const key = sanitizeHandle(handle || '').toLowerCase();
+  return Boolean(key && livePhotosMap()[key]?.dataUrl);
+}
+
+/** Si la foto de este @ no está en disco pero sí guardada del LIVE, la vuelve a escribir. Devuelve la ruta o null. */
+function restoreLivePhoto(handle) {
+  const key = sanitizeHandle(handle || '').toLowerCase();
+  const saved = key ? livePhotosMap()[key] : null;
+  if (!saved?.dataUrl) return null;
+  return restoreCachedAvatar(key, saved.dataUrl);
+}
+
 async function applyLiveMvpUpsert(fan, cleanHandle) {
   removeDemoSamplesIfNeeded();
 
@@ -396,6 +449,7 @@ async function applyLiveMvpUpsert(fan, cleanHandle) {
   let resolvedAvatar = '';
   if (cleanHandle && fan.avatarUrl && fan.avatarUrl.startsWith('http')) {
     resolvedAvatar = await cacheAvatarImage(cleanHandle, fan.avatarUrl);
+    if (resolvedAvatar) await rememberLivePhoto(cleanHandle, fan.avatarSmallUrl || '');
   }
   if (!resolvedAvatar && cleanHandle) {
     resolvedAvatar = `/api/avatar/${encodeURIComponent(cleanHandle.toLowerCase())}`;
@@ -855,6 +909,8 @@ app.get('/api/avatar/:handle', async (req, res) => {
   if (!handle) return res.status(404).end();
 
   let filePath = getCachedAvatarPath(handle);
+  // Tras un reinicio de Render: la copia de la foto que llegó en el LIVE (no hace falta pedírsela a TikTok)
+  if (!filePath) filePath = restoreLivePhoto(handle);
   // ?cache=1 (listas largas como el Historial): solo fotos ya guardadas, sin pedirle cientos de perfiles a TikTok
   if (!filePath && req.query.cache === '1') return res.status(404).end();
   // Si no está en caché local (ej. tras restaurar desde Google Drive o reiniciar Render), la recupera sola de TikTok!

@@ -234,6 +234,10 @@ export class LaysVoiceAssistant {
     this.recycleTimer = null;
     this.onDiag = null; // (texto) => anota en el servidor qué le pasa a la voz
     this.lastChunkAt = 0;
+    // Frases que ya no se deben volver a revisar en esta sesión del micrófono:
+    // las anteriores al último comando (p. ej. el "Lays" que lo activó) y las terminadas que Chrome vuelve a mandar
+    this.spentBefore = 0;
+    this.finalSeen = new Map();
   }
 
   isSupported() {
@@ -517,6 +521,8 @@ export class LaysVoiceAssistant {
     rec.interimResults = true;
     rec.maxAlternatives = 4;
     this.handledText.clear();
+    this.spentBefore = 0;
+    this.finalSeen.clear();
 
     rec.onstart = () => {
       this.everStarted = true;
@@ -553,6 +559,14 @@ export class LaysVoiceAssistant {
         const res = event.results[i];
         const isFinal = Boolean(res.isFinal);
         const topConfidence = Number(res[0]?.confidence || 0);
+
+        // Frases de ANTES del último comando (el "Lays" que lo activó): ya se usaron. Antes se volvían a leer,
+        // "Lays" quedaba activa sola otra vez y el comando se repetía a los pocos segundos sin decir nada.
+        if (i < this.spentBefore) continue;
+        // Chrome (PC) vuelve a mandar las frases ya terminadas junto con cada frase nueva: se revisan una sola vez
+        const finalText = isFinal ? String(res[0]?.transcript || '').trim() : '';
+        if (isFinal && this.finalSeen.get(i) === finalText) continue;
+        if (isFinal) this.finalSeen.set(i, finalText);
 
         // Cuando es resultado final con confianza explícita muy baja (música/ruido de fondo), ignorar!
         const minConf = this.musicPlaying ? 0.58 : 0.40;
@@ -594,6 +608,7 @@ export class LaysVoiceAssistant {
           if (this.processTranscript(text, isFinal)) {
             matchedSomething = true;
             this.handledText.set(i, fullTop);
+            this.spentBefore = Math.max(this.spentBefore, i);
             this.lastChunkText = '';
             break;
           }

@@ -196,9 +196,11 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/studioPin.js"></script>
   <script type="module">
     import { LaysVoiceAssistant } from '/voiceAssistant.js';
     const socket = io();
+    window.StudioPin?.attachSocket(socket); // PIN del Studio
     const $ = (id) => document.getElementById(id);
     let isPoweredOn = false;
     let isTechnoOn = false;

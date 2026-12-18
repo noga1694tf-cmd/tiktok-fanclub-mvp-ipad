@@ -4,6 +4,7 @@ import { LaysVoiceAssistant } from './voiceAssistant.js';
 import { TechnoRavePlayer } from './raveAudio.js';
 
 const socket = io();
+window.StudioPin?.attachSocket(socket); // PIN del Studio: rehace la conexión al ponerlo
 const sound = new FanClubSound();
 const ravePlayer = new TechnoRavePlayer('/audio/tecno-rave.mp3');
 const engine = new BlenderPlaqueEngine(document.getElementById('three-canvas'));
@@ -1238,14 +1239,22 @@ async function setPower(on, optionalUsername = '') {
   localUnlocked = true;
   sound.unlock();
   if (on) await requestWakeLock();
-  if (optionalUsername && optionalUsername.trim()) {
-    await patchConfig({ tiktokUsername: optionalUsername.trim(), autoConnect: true });
+  // PIN del Studio: en un dispositivo sin PIN, si el LIVE ya está encendido solo se enciende ESTA pantalla
+  // (sin pedir PIN ni cambiar nada en el servidor); para cambiar algo se pide el PIN una sola vez.
+  const pin = window.StudioPin?.state;
+  const lockedHere = Boolean(pin && pin.pinSet && !pin.unlocked);
+  const onlyThisScreen = on && lockedHere && config.isPoweredOn;
+  if (!onlyThisScreen) {
+    if (lockedHere && !(await window.StudioPin.ensureUnlocked())) return;
+    if (optionalUsername && optionalUsername.trim()) {
+      await patchConfig({ tiktokUsername: optionalUsername.trim(), autoConnect: true });
+    }
+    await fetch('/api/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ on })
+    });
   }
-  await fetch('/api/power', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ on })
-  });
   if (on) {
     $('power-overlay').classList.add('hidden');
     if (!isInterrupting && mvps.length > 0) {
@@ -1837,7 +1846,8 @@ $('btn-google-unlink').addEventListener('click', async () => {
   $('google-msg').textContent = 'Sesión cerrada. Tus datos siguen seguros en la base de datos.';
 });
 
-$('btn-export-json').addEventListener('click', () => {
+$('btn-export-json').addEventListener('click', async () => {
+  if (window.StudioPin && !(await window.StudioPin.ensureUnlocked())) return;
   window.location.href = '/api/backup/export';
   $('backup-msg').textContent = '✅ Descargando archivo de respaldo (.json)…';
 });

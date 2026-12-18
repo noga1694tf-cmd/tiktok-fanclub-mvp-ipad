@@ -29,6 +29,21 @@ import {
 } from './lib/tiktokProfile.js';
 import { CloudAccountDB } from './lib/cloudDb.js';
 import { getVersionInfo } from './lib/version.js';
+import {
+  PIN_RE,
+  sanitizePinRecord,
+  createPinRecord,
+  disabledPinRecord,
+  envPinRecord,
+  isPinActive,
+  verifyPin,
+  tokenMatches,
+  readPinCookie,
+  pinCookieHeader,
+  clearPinCookieHeader,
+  PinAttemptLimiter
+} from './lib/studioPin.js';
+import { DailyBackups, FICHA_ID_RE, RESTORE_PARTS, pickBackupParts } from './lib/dailyBackups.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -98,6 +113,220 @@ if (process.env.TIKTOK_USERNAME && !appState.config.tiktokUsername) {
 if (process.env.EULER_API_KEY && !appState.config.eulerApiKey) {
   appState.config.eulerApiKey = process.env.EULER_API_KEY.trim();
 }
+
+// =========================================================================
+// PIN DEL STUDIO (ver lib/studioPin.js)
+// Todo lo que CAMBIA algo (MVPs, configuración, alertas en pantalla, respaldo, cuenta Google) pide el PIN.
+// La pantalla del LIVE (ver MVPs, fotos, animaciones, historial) sigue abierta. Sin PIN creado, todo funciona como antes.
+// =========================================================================
+const ENV_PIN_RECORD = envPinRecord(process.env.STUDIO_PIN);
+appState.studioPin = sanitizePinRecord(appState.studioPin);
+const pinLimiter = new PinAttemptLimiter();
+let markBootReady = () => {};
+const bootReady = new Promise((resolve) => {
+  markBootReady = resolve;
+});
+
+function currentPinRecord() {
+  return ENV_PIN_RECORD || sanitizePinRecord(appState.studioPin);
+}
+
+/** true si este dispositivo puede hacer cambios: no hay PIN, o trae la cookie del PIN actual. */
+function isStudioAuthed(headers) {
+  const rec = currentPinRecord();
+  if (!isPinActive(rec)) return true;
+  return tokenMatches(readPinCookie(headers?.cookie), rec);
+}
+
+// Tras un reinicio de Render el PIN llega con el respaldo de la nube: hasta entonces no se acepta ningún cambio
+function waitBootReady() {
+  return Promise.race([bootReady, new Promise((resolve) => setTimeout(resolve, 20000))]);
+}
+
+function requestIsHttps(req) {
+  return String(req.headers['x-forwarded-proto'] || req.protocol || '').split(',')[0].trim() === 'https';
+}
+
+function rejectWithoutPin(req, res) {
+  if (req.path.toLowerCase().startsWith('/auth/')) return res.redirect('/?studio_pin=required');
+  res.setHeader('X-Studio-Pin', 'required');
+  return res.status(401).json({ ok: false, pinRequired: true, error: 'Pon el PIN del Studio para hacer cambios.' });
+}
+
+async function requireStudio(req, res, next) {
+  await waitBootReady();
+  if (isStudioAuthed(req.headers)) return next();
+  return rejectWithoutPin(req, res);
+}
+
+// Todo pedido que CAMBIA algo (POST, PATCH, DELETE…) pide el PIN, menos los de poner / crear el PIN
+app.use((req, res, next) => {
+  const method = req.method;
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
+  const p = req.path.toLowerCase();
+  if (p.startsWith('/api/studio/pin') || p.startsWith('/socket.io/')) return next();
+  return requireStudio(req, res, next);
+});
+
+/** Estado de la cuenta Google: sin PIN puesto no se muestra el correo ni la foto de la cuenta. */
+function redactGoogleStatus(st) {
+  return { ...st, profile: st.profile ? { id: '', email: '', name: 'Cuenta vinculada', picture: '' } : null };
+}
+
+function googleStatusFor(headers, baseUrl = '') {
+  const st = googleSync.getPublicStatus(baseUrl);
+  return isStudioAuthed(headers) ? st : redactGoogleStatus(st);
+}
+
+/** Las pantallas con el PIN puesto están en la sala 'studio' (reciben los datos de la cuenta). */
+function refreshStudioSockets() {
+  for (const s of io.of('/').sockets.values()) {
+    if (isStudioAuthed(s.handshake.headers)) s.join('studio');
+    else s.leave('studio');
+  }
+}
+
+function checkPinOrRespond(req, res, pin) {
+  const ip = String(req.ip || req.socket?.remoteAddress || '?');
+  const gate = pinLimiter.check(ip);
+  if (!gate.ok) {
+    res.status(429).json({ ok: false, error: `Demasiados intentos. Espera ${Math.max(1, Math.ceil(gate.retryAfterS / 60))} min y vuelve a probar.` });
+    return false;
+  }
+  if (!verifyPin(pin, currentPinRecord())) {
+    pinLimiter.fail(ip);
+    res.status(403).json({ ok: false, error: 'PIN incorrecto.' });
+    return false;
+  }
+  pinLimiter.success(ip);
+  return true;
+}
+
+app.get('/api/studio/pin', async (req, res) => {
+  await waitBootReady();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    pinSet: isPinActive(currentPinRecord()),
+    unlocked: isStudioAuthed(req.headers),
+    managedByServer: Boolean(ENV_PIN_RECORD)
+  });
+});
+
+app.post('/api/studio/pin/unlock', async (req, res) => {
+  await waitBootReady();
+  const rec = currentPinRecord();
+  if (!isPinActive(rec)) return res.json({ ok: true, pinSet: false, unlocked: true });
+  if (!checkPinOrRespond(req, res, String(req.body?.pin || ''))) return;
+  res.setHeader('Set-Cookie', pinCookieHeader(rec, requestIsHttps(req)));
+  res.json({ ok: true, pinSet: true, unlocked: true });
+});
+
+app.post('/api/studio/pin/setup', async (req, res) => {
+  await waitBootReady();
+  if (ENV_PIN_RECORD) {
+    return res.status(409).json({ ok: false, error: 'Este PIN está fijado en el servidor (Render › Environment › STUDIO_PIN); se cambia desde ahí.' });
+  }
+  const pin = String(req.body?.pin || '');
+  if (!PIN_RE.test(pin)) return res.status(400).json({ ok: false, error: 'El PIN debe tener de 6 a 8 números.' });
+  if (isPinActive(currentPinRecord())) {
+    // Cambiar un PIN que ya existe: solo desde un dispositivo que ya lo tiene puesto y sabiendo el actual
+    if (!isStudioAuthed(req.headers)) return rejectWithoutPin(req, res);
+    if (!checkPinOrRespond(req, res, String(req.body?.currentPin || ''))) return;
+  }
+  appState.studioPin = createPinRecord(pin);
+  persistAndSync();
+  res.setHeader('Set-Cookie', pinCookieHeader(appState.studioPin, requestIsHttps(req)));
+  refreshStudioSockets();
+  console.log('[PIN] PIN del Studio creado o cambiado');
+  res.json({ ok: true, pinSet: true, unlocked: true });
+});
+
+app.post('/api/studio/pin/remove', async (req, res) => {
+  await waitBootReady();
+  if (ENV_PIN_RECORD) {
+    return res.status(409).json({ ok: false, error: 'Este PIN está fijado en el servidor (Render › Environment › STUDIO_PIN); se quita desde ahí.' });
+  }
+  if (!isPinActive(currentPinRecord())) return res.json({ ok: true, pinSet: false });
+  if (!isStudioAuthed(req.headers)) return rejectWithoutPin(req, res);
+  if (!checkPinOrRespond(req, res, String(req.body?.currentPin || ''))) return;
+  appState.studioPin = disabledPinRecord();
+  persistAndSync();
+  res.setHeader('Set-Cookie', clearPinCookieHeader(requestIsHttps(req)));
+  refreshStudioSockets();
+  console.log('[PIN] PIN del Studio quitado');
+  res.json({ ok: true, pinSet: false });
+});
+
+// "Bloquear este dispositivo": borra el PIN guardado en este navegador
+app.post('/api/studio/pin/lock', (req, res) => {
+  res.setHeader('Set-Cookie', clearPinCookieHeader(requestIsHttps(req)));
+  res.json({ ok: true });
+});
+
+// =========================================================================
+// FICHAS DIARIAS: un respaldo por día en la base de datos (ver lib/dailyBackups.js). Todo con PIN.
+// =========================================================================
+const dailyBackups = new DailyBackups({
+  getPayload: () => buildBackupPayload(appState),
+  getTimeZone: () => appState.config.timeZone,
+  cloud: googleSync,
+  dataDir: path.join(__dirname, 'data')
+});
+
+app.get('/api/backups/daily', requireStudio, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const items = await dailyBackups.list();
+    res.json({ ok: true, ...dailyBackups.status(), items });
+  } catch (err) {
+    res.status(502).json({ ok: false, ...dailyBackups.status(), items: [], error: `No se pudieron leer las fichas: ${err.message}` });
+  }
+});
+
+app.post('/api/backups/daily/save', async (_req, res) => {
+  try {
+    const item = await dailyBackups.saveToday();
+    res.json({ ok: true, item });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: `No se pudo guardar la ficha: ${err.message}` });
+  }
+});
+
+app.get('/api/backups/daily/:id/download', requireStudio, async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!FICHA_ID_RE.test(id)) return res.status(400).json({ ok: false, error: 'Ficha no válida.' });
+  try {
+    const payload = await dailyBackups.get(id);
+    if (!payload) return res.status(404).json({ ok: false, error: 'Esa ficha ya no existe.' });
+    delete payload.studioPin;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="ficha-${id}.json"`);
+    return res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    return res.status(502).json({ ok: false, error: `No se pudo leer la ficha: ${err.message}` });
+  }
+});
+
+app.post('/api/backups/daily/:id/restore', async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!FICHA_ID_RE.test(id)) return res.status(400).json({ ok: false, error: 'Ficha no válida.' });
+  const parts = (Array.isArray(req.body?.parts) ? req.body.parts : []).filter((p) => RESTORE_PARTS.includes(p));
+  if (!parts.length) return res.status(400).json({ ok: false, error: 'Elige qué quieres recuperar.' });
+  try {
+    const payload = await dailyBackups.get(id);
+    if (!payload) return res.status(404).json({ ok: false, error: 'Esa ficha ya no existe.' });
+    // Primero una copia de cómo está todo ahora (para poder deshacerlo); si no se puede guardar, no se toca nada
+    const undo = await dailyBackups.saveBeforeRestore();
+    applyBackupToState(appState, pickBackupParts(payload, parts, appState.config));
+    persistAndSync();
+    broadcastAllState();
+    console.log(`[Fichas] Recuperada ${id} (${parts.join(', ')}); copia previa: ${undo?.id}`);
+    return res.json({ ok: true, restored: parts, undo });
+  } catch (err) {
+    return res.status(502).json({ ok: false, error: `No se pudo recuperar: ${err.message}` });
+  }
+});
 
 const recentLogs = [];
 const detector = new TikTokFanClubDetector({ debug: DEBUG_EVENTS });
@@ -266,11 +495,14 @@ function getPublicConfig() {
 }
 
 function emitGoogleStatus(baseUrl = '') {
-  io.emit('google:status', googleSync.getPublicStatus(baseUrl));
+  const st = googleSync.getPublicStatus(baseUrl);
+  io.to('studio').emit('google:status', st);
+  io.except('studio').emit('google:status', redactGoogleStatus(st));
 }
 
 function persistAndSync() {
   saveState(appState);
+  dailyBackups.markDirty(); // la ficha de hoy se actualiza sola (cada 30 min si hubo cambios)
   if (googleSync.isLinked()) {
     googleSync.scheduleAutoPush(
       () => buildBackupPayload(appState),
@@ -280,6 +512,7 @@ function persistAndSync() {
 }
 
 function broadcastAllState() {
+  refreshStudioSockets(); // un respaldo restaurado puede traer otro PIN
   io.emit('config:update', getPublicConfig());
   io.emit('mvps:update', appState.mvps);
   io.emit('excluded:update', appState.excludedHandles || []);
@@ -887,7 +1120,7 @@ app.get('/api/status', (req, res) => {
     history: appState.history.slice(0, 20),
     logs: recentLogs.slice(0, 30),
     liveStats: detector.getLiveStats(),
-    google: googleSync.getPublicStatus(baseUrl),
+    google: googleStatusFor(req.headers, baseUrl),
     localUrls: getLocalIPs().map((ip) => `http://${ip}:${PORT}`)
   });
 });
@@ -895,7 +1128,7 @@ app.get('/api/status', (req, res) => {
 // =========================================================================
 // AVATARES DE TIKTOK AUTOMÁTICOS Y CORS-FREE (AUTO-RECUPERABLES)
 // =========================================================================
-app.get('/api/tiktok/profile', async (req, res) => {
+app.get('/api/tiktok/profile', requireStudio, async (req, res) => {
   const handle = sanitizeHandle(req.query.username || '');
   if (!handle) {
     return res.status(400).json({ ok: false, error: 'Escribe un @usuario de TikTok válido.' });
@@ -1501,10 +1734,10 @@ app.get('/api/google/status', async (req, res) => {
   await tryAutoRestoreFromCookie(req);
   const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   const baseUrl = `${proto}://${req.headers['x-forwarded-host'] || req.get('host')}`;
-  res.json({ ok: true, google: googleSync.getPublicStatus(baseUrl) });
+  res.json({ ok: true, google: googleStatusFor(req.headers, baseUrl) });
 });
 
-app.get('/auth/google', (req, res) => {
+app.get('/auth/google', requireStudio, (req, res) => {
   try {
     const url = googleSync.createAuthUrl(req);
     return res.redirect(url);
@@ -1513,7 +1746,7 @@ app.get('/auth/google', (req, res) => {
   }
 });
 
-app.get('/auth/google/callback', async (req, res) => {
+app.get('/auth/google/callback', requireStudio, async (req, res) => {
   const { code, state, error } = req.query;
   if (error) {
     return res.redirect(`/?google_error=${encodeURIComponent(String(error))}`);
@@ -1571,8 +1804,8 @@ app.post('/api/google/unlink', (_req, res) => {
   res.json({ ok: true, google: googleSync.getPublicStatus() });
 });
 
-app.get('/api/backup/export', (_req, res) => {
-  const payload = buildBackupPayload(appState);
+app.get('/api/backup/export', requireStudio, (_req, res) => {
+  const { studioPin: _pin, ...payload } = buildBackupPayload(appState); // el PIN nunca sale en el archivo
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="respaldo-mvp-club-${new Date().toISOString().slice(0, 10)}.json"`);
   res.send(JSON.stringify(payload, null, 2));
@@ -1580,7 +1813,9 @@ app.get('/api/backup/export', (_req, res) => {
 
 app.post('/api/backup/import', (req, res) => {
   try {
-    const backup = req.body?.backup || req.body;
+    const raw = req.body?.backup || req.body;
+    // Un archivo de respaldo nunca cambia el PIN
+    const backup = raw && typeof raw === 'object' ? { ...raw, studioPin: undefined } : raw;
     applyBackupToState(appState, backup);
     if (googleSync.isLinked()) {
       googleSync.scheduleAutoPush(() => buildBackupPayload(appState), () => emitGoogleStatus(), 1500);
@@ -1835,6 +2070,7 @@ app.get('/control', (_req, res) => {
 });
 
 io.on('connection', async (socket) => {
+  if (isStudioAuthed(socket.handshake.headers)) socket.join('studio');
   // Diagnóstico de la voz "Lays" de cada pantalla (aparece en Render › Logs como [Voz]); máximo 40 líneas por minuto
   let voiceDiagWindowAt = Date.now();
   let voiceDiagCount = 0;
@@ -1874,12 +2110,16 @@ io.on('connection', async (socket) => {
     logs: recentLogs.slice(0, 30),
     liveStats: detector.getLiveStats(),
     superFans: superFansList(),
-    google: googleSync.getPublicStatus(baseUrl),
+    google: googleStatusFor(socket.handshake.headers, baseUrl),
     localUrls: getLocalIPs().map((ip) => `http://${ip}:${PORT}`)
   });
 
   // Permite que el asistente de voz "Lays" en /control (PC o celular) dispare comandos en el iPad al instante!
   socket.on('voice:command', async (cmd) => {
+    if (!isStudioAuthed(socket.handshake.headers)) {
+      socket.emit('studio:pin-required');
+      return;
+    }
     const action = String(cmd?.action || '').trim().toLowerCase();
     const count = cmd?.count === 1 ? 1 : 3;
     const simulate = Boolean(cmd?.simulate);
@@ -1926,14 +2166,23 @@ io.on('connection', async (socket) => {
 
 server.listen(PORT, '0.0.0.0', async () => {
   // Si el servidor arrancó limpio (ej. tras dormir Render Free) y hay base de datos conectada, restaurar la cuenta guardada!
-  if (!googleSync.isLinked() && googleSync.isDbConfigured()) {
-    const restored = await googleSync.pullLatestAccountOnBoot();
-    if (restored.found && restored.backup) {
-      applyBackupToState(appState, restored.backup);
-      broadcastAllState();
-      console.log(`[CloudDB] Datos restaurados automáticamente desde Supabase PostgreSQL (${restored.profile?.email || restored.profile?.id})`);
+  try {
+    if (!googleSync.isLinked() && googleSync.isDbConfigured()) {
+      const restored = await googleSync.pullLatestAccountOnBoot();
+      if (restored.found && restored.backup) {
+        applyBackupToState(appState, restored.backup);
+        broadcastAllState();
+        console.log(`[CloudDB] Datos restaurados automáticamente desde Supabase PostgreSQL (${restored.profile?.email || restored.profile?.id})`);
+      }
     }
+  } catch (err) {
+    console.warn('[CloudDB] No se pudo restaurar al arrancar:', err.message);
+  } finally {
+    markBootReady();
+    dailyBackups.start();
   }
+  if (isPinActive(currentPinRecord())) console.log(`[PIN] Studio protegido con PIN${ENV_PIN_RECORD ? ' (STUDIO_PIN de Render)' : ''}`);
+  else console.log('[PIN] El Studio todavía NO tiene PIN: créalo en Studio › ☁️ Nube');
 
   const ips = getLocalIPs();
   console.log('\n============================================================');

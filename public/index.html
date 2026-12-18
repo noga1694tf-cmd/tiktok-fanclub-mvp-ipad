@@ -134,6 +134,11 @@
       </div>
     </div>
 
+    <div id="studio-pin-banner" class="studio-pin-banner" hidden>
+      <span class="spin-banner-text"></span>
+      <button type="button" class="btn btn-primary btn-sm spin-banner-btn">Poner PIN</button>
+    </div>
+
     <nav class="studio-tabs">
       <button class="tab-btn active" data-tab="power">⚡ LIVE</button>
       <button class="tab-btn" data-tab="style">🎨 3D</button>
@@ -573,6 +578,32 @@
 
       <!-- TAB 4: CUENTA GOOGLE + BASE DE DATOS EN LA NUBE (POSTGRESQL) Y ACTUALIZACIONES -->
       <section class="tab-panel" data-panel="cloud">
+        <div class="box" id="studio-pin-box">
+          <h3>🔒 PIN del Studio</h3>
+          <p id="studio-pin-status" class="small-note">Comprobando…</p>
+          <p class="small-note">El PIN protege los <strong>cambios</strong>: MVPs, configuración, alertas en pantalla, respaldo y cuenta de Google. La pantalla del LIVE sigue funcionando sin PIN. Cada dispositivo lo pide <strong>una sola vez</strong>.</p>
+          <div class="btn-row">
+            <button id="btn-pin-create" class="btn btn-primary btn-sm" hidden>🔒 Crear PIN</button>
+            <button id="btn-pin-unlock" class="btn btn-primary btn-sm" hidden>🔑 Poner PIN</button>
+            <button id="btn-pin-change" class="btn btn-ghost btn-sm" hidden>🔁 Cambiar PIN</button>
+            <button id="btn-pin-lock" class="btn btn-ghost btn-sm" hidden>🚪 Bloquear este dispositivo</button>
+            <button id="btn-pin-remove" class="btn btn-ghost btn-sm" hidden>🔓 Quitar PIN</button>
+          </div>
+          <p id="studio-pin-msg" class="form-msg"></p>
+        </div>
+
+        <div class="box" id="daily-backups-box">
+          <h3>🗓️ Fichas diarias · respaldo de cada día</h3>
+          <p class="small-note">Cada día con cambios se guarda sola <strong>una ficha</strong> con todo: configuración y estilo 3D, MVPs (con sus fotos), Super Fans e historial. Quedan las de los <strong>últimos 30 días</strong>. Desde aquí puedes recuperar todo o solo una parte.</p>
+          <p id="daily-where" class="small-note"></p>
+          <div class="btn-row">
+            <button id="btn-daily-save" class="btn btn-primary btn-sm">💾 Guardar ficha de hoy ahora</button>
+            <button id="btn-daily-refresh" class="btn btn-ghost btn-sm">🔄 Actualizar</button>
+          </div>
+          <p id="daily-msg" class="form-msg"></p>
+          <div id="daily-list" class="daily-list"></div>
+        </div>
+
         <div class="box">
           <h3>Cuenta Google · Base de Datos en la Nube</h3>
           <p class="small-note">Inicia sesión con tu cuenta de Google para guardar automáticamente tus <strong>MVPs, animaciones favoritas ❤️, configuraciones de cada modelo e historial</strong> en tu <strong>base de datos PostgreSQL</strong> (sin usar Google Drive ni pedir permisos de archivos).</p>
@@ -708,6 +739,8 @@
   </aside>
 
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/studioPin.js"></script>
+  <script src="/dailyBackups.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -1,12 +1,13 @@
-import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { FontLoader } from 'three/addons/loaders/FontLoader.js';
-import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+// Rutas directas (sin depender del importmap, que Safari del iPad solo entiende desde iOS 16.4)
+import * as THREE from '/vendor/three/build/three.module.js';
+import { RoomEnvironment } from '/vendor/three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFLoader } from '/vendor/three/examples/jsm/loaders/GLTFLoader.js';
+import { FontLoader } from '/vendor/three/examples/jsm/loaders/FontLoader.js';
+import { TextGeometry } from '/vendor/three/examples/jsm/geometries/TextGeometry.js';
+import { EffectComposer } from '/vendor/three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from '/vendor/three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from '/vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from '/vendor/three/examples/jsm/postprocessing/OutputPass.js';
 
 const FONT_MAP = {
   Cinzel: '/fonts/Cinzel.typeface.json',

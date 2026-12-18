@@ -987,8 +987,11 @@ function renderMvpManagerList() {
             : src === 'demo'
               ? '<span class="mvp-src-tag">Demo</span>'
               : '<span class="mvp-src-tag">Manual</span>';
+      // Foto personalizada (subida con 📷): se queda fija hasta que la quite con ↩
+      const hasOwnPhoto = m.customPhoto !== false && String(m.avatarUrl || '').startsWith('data:image/');
+      const photoBadge = hasOwnPhoto ? '<b class="mvp-own-photo-tag" title="Foto personalizada fija">📷 Foto propia</b> · ' : '';
       const avatarHtml = m.avatarUrl
-        ? `<img class="mvp-avatar-thumb" src="${escapeHtml(m.avatarUrl)}" alt="${initial}" onerror="this.outerHTML='<div class=\\'mvp-avatar-thumb\\'>${initial}</div>'" />`
+        ? `<img class="mvp-avatar-thumb${hasOwnPhoto ? ' has-own-photo' : ''}" src="${escapeHtml(m.avatarUrl)}" alt="${initial}" onerror="this.outerHTML='<div class=\\'mvp-avatar-thumb\\'>${initial}</div>'" />`
         : `<div class="mvp-avatar-thumb">${initial}</div>`;
 
       return `
@@ -997,14 +1000,16 @@ function renderMvpManagerList() {
           ${avatarHtml}
           <div class="mvp-row-info">
             <strong>${escapeHtml(m.nickname)}${srcBadge}</strong>
-            <span class="mvp-row-sub">${m.username ? '@' + escapeHtml(m.username) + ' · ' : ''}${escapeHtml(getPlaqueTier(m.level).name)}</span>
+            <span class="mvp-row-sub">${photoBadge}${m.username ? '@' + escapeHtml(m.username) + ' · ' : ''}${escapeHtml(getPlaqueTier(m.level).name)}</span>
           </div>
         </div>
         <div class="btn-row" style="align-items:center; flex-wrap:nowrap; gap:4px;">
           <button class="mvp-lvl-tag mvp-lvl-edit" data-id="${escapeHtml(m.id)}" data-lvl="${m.level}" title="Cambiar nivel" style="border:none; cursor:pointer; color:#fff;">Nv.${m.level}</button>
           <button class="btn btn-ghost btn-sm mvp-view-btn" data-idx="${idx}" title="Ver ahora">👁</button>
-          <button class="btn btn-ghost btn-sm mvp-photo-btn" data-id="${escapeHtml(m.id)}" title="Subir o cambiar foto manualmente (ideal si la cuenta es privada)">📷</button>
-          ${m.username ? `<button class="btn btn-ghost btn-sm mvp-refresh-btn" data-id="${escapeHtml(m.id)}" title="Reintentar leer foto desde TikTok">🔄</button>` : ''}
+          <button class="btn btn-ghost btn-sm mvp-photo-btn" data-id="${escapeHtml(m.id)}" title="${hasOwnPhoto ? 'Cambiar la foto personalizada' : 'Subir foto personalizada (se queda fija aunque el LIVE se actualice)'}">📷</button>
+          ${hasOwnPhoto
+            ? `<button class="btn btn-ghost btn-sm mvp-photo-reset-btn" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.nickname || m.username || '')}" title="Quitar la foto personalizada y volver a la de TikTok">↩</button>`
+            : m.username ? `<button class="btn btn-ghost btn-sm mvp-refresh-btn" data-id="${escapeHtml(m.id)}" title="Reintentar leer foto desde TikTok">🔄</button>` : ''}
           <button class="btn btn-ghost btn-sm mvp-del-btn" data-id="${escapeHtml(m.id)}" title="Eliminar y excluir">✕</button>
         </div>
       </div>
@@ -1022,11 +1027,16 @@ function renderMvpManagerList() {
   box.querySelectorAll('.mvp-photo-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mvpId = btn.dataset.id;
+      document.querySelectorAll('input.mvp-photo-picker').forEach((old) => old.remove());
       const picker = document.createElement('input');
       picker.type = 'file';
       picker.accept = 'image/*';
+      picker.className = 'mvp-photo-picker';
+      picker.style.cssText = 'position:fixed;left:-9999px;width:1px;height:1px;opacity:0;';
+      document.body.appendChild(picker);
       picker.onchange = async (ev) => {
         const file = ev.target.files?.[0];
+        picker.remove();
         if (!file) return;
         const msgEl = $('mvp-add-msg');
         if (msgEl) msgEl.textContent = '⏳ Procesando y guardando foto en la base de datos…';
@@ -1040,7 +1050,7 @@ function renderMvpManagerList() {
           const d = await res.json();
           if (msgEl) {
             msgEl.textContent = res.ok
-              ? '✅ Foto guardada manualmente (sincronizada con la base de datos).'
+              ? '✅ Foto personalizada guardada: se queda fija aunque el LIVE se actualice. Para volver a la de TikTok toca ↩.'
               : `⚠ ${d.error || 'No se pudo subir la foto.'}`;
           }
         } catch {
@@ -1048,6 +1058,23 @@ function renderMvpManagerList() {
         }
       };
       picker.click();
+    });
+  });
+  box.querySelectorAll('.mvp-photo-reset-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const who = btn.dataset.name || 'este MVP';
+      if (!window.confirm(`¿Quitar la foto personalizada de ${who} y volver a usar su foto de TikTok?`)) return;
+      const msgEl = $('mvp-add-msg');
+      try {
+        const res = await fetch(`/api/mvps/${encodeURIComponent(btn.dataset.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ removeCustomPhoto: true })
+        });
+        if (msgEl) msgEl.textContent = res.ok ? '↩ Foto personalizada quitada: vuelve a usar la foto de TikTok.' : '⚠ No se pudo quitar la foto.';
+      } catch {
+        if (msgEl) msgEl.textContent = '⚠ No se pudo quitar la foto (sin conexión).';
+      }
     });
   });
   box.querySelectorAll('.mvp-lvl-edit').forEach((btn) => {

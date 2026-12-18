@@ -813,3 +813,7 @@ body.mirror-plates #three-canvas { transform: scaleX(-1); }
   color: #e0f2fe;
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
 }
+
+/* MVP con foto personalizada fija (subida con 📷, se quita con ↩) */
+.mvp-own-photo-tag { color: #7dd3fc; font-weight: 800; }
+.mvp-avatar-thumb.has-own-photo { box-shadow: 0 0 0 2px #38bdf8, 0 0 10px rgba(56, 189, 248, 0.55); }

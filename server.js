@@ -41,6 +41,34 @@ const versionInfo = getVersionInfo(true);
 const googleSync = new CloudAccountDB();
 
 app.use(express.json({ limit: '16mb' }));
+// Las piezas de three.js (cargadores, efectos) piden 'three' por su nombre y eso solo funciona con "importmap",
+// que Safari del iPad no entiende antes de iOS 16.4: la página 3D no cargaba. Se reescribe a la ruta real del archivo.
+const THREE_VENDOR_DIR = path.join(__dirname, 'node_modules', 'three');
+const threeAddonCache = new Map();
+
+function rewriteThreeBareImports(code) {
+  return code
+    .replace(/(from\s*|import\s*\(?\s*)(['"])three\2/g, '$1$2/vendor/three/build/three.module.js$2')
+    .replace(/(from\s*|import\s*\(?\s*)(['"])three\/addons\//g, '$1$2/vendor/three/examples/jsm/');
+}
+
+app.get(/^\/vendor\/three\/examples\/jsm\/.+\.js$/, (req, res, next) => {
+  const filePath = path.normalize(path.join(THREE_VENDOR_DIR, decodeURIComponent(req.path.slice('/vendor/three/'.length))));
+  if (!filePath.startsWith(THREE_VENDOR_DIR + path.sep)) return next();
+  let code = threeAddonCache.get(filePath);
+  if (code === undefined) {
+    try {
+      code = rewriteThreeBareImports(fs.readFileSync(filePath, 'utf8'));
+    } catch {
+      return next();
+    }
+    threeAddonCache.set(filePath, code);
+  }
+  res.type('application/javascript');
+  res.setHeader('Cache-Control', 'public, max-age=604800');
+  return res.send(code);
+});
+
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three'), {
   maxAge: '7d'
 }));
@@ -143,6 +171,38 @@ function findMvpIndexForFan(fan, cleanHandle) {
   );
 }
 
+// FOTO PERSONALIZADA: la streamer la sube con 📷 y se queda fija (aunque el LIVE, el botón 🔄 o un respaldo
+// traigan otra) hasta que ella la quite con ↩; recién ahí vuelve a usarse la foto de TikTok.
+const CUSTOM_PHOTO_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const CUSTOM_PHOTO_MAX_CHARS = 220000;
+
+function hasCustomPhoto(m) {
+  return Boolean(m) && m.customPhoto !== false && CUSTOM_PHOTO_RE.test(String(m.avatarUrl || ''));
+}
+
+// Foto de TikTok a la que se vuelve al quitar la personalizada (/api/avatar/<usuario> se recupera sola de TikTok)
+function tiktokPhotoFallback(m) {
+  if (SAMPLE_MVP_IDS.has(m?.id)) return ''; // los MVP de ejemplo no tienen cuenta real: vuelven a la inicial
+  const handle = sanitizeHandle(m?.username || '').toLowerCase();
+  if (handle) return `/api/avatar/${encodeURIComponent(handle)}`;
+  return String(m?.tiktokAvatarUrl || '');
+}
+
+// Alertas de nivel, rankings y Top 3 de batalla: si la persona es un MVP con foto propia, se muestra esa
+// (como dirección corta /api/mvp-photo/<id>, para no copiar la imagen entera en el historial)
+function customPhotoUrlForUser(user) {
+  if (!user) return '';
+  const handle = sanitizeHandle(user.username || '').toLowerCase();
+  const uid = user.userId ? String(user.userId) : '';
+  const m = appState.mvps.find(
+    (x) =>
+      hasCustomPhoto(x) &&
+      ((handle && sanitizeHandle(x.username).toLowerCase() === handle) || (uid && x.id === `live-${uid}`))
+  );
+  if (!m) return '';
+  return `/api/mvp-photo/${encodeURIComponent(m.id)}?v=${encodeURIComponent(m.customPhotoAt || '1')}`;
+}
+
 // Cada chat/like/regalo de un fan Nv.30+ llega aquí. Sin este límite, cada evento descargaba su foto,
 // escribía state.json y reiniciaba el carrusel del iPad (que se quedaba congelado en un solo MVP).
 // Un MVP que ya está en la lista solo se refresca si subió de nivel o una vez cada 10 minutos (foto/nombre).
@@ -207,13 +267,19 @@ async function applyLiveMvpUpsert(fan, cleanHandle) {
 
   const existingIdx = findMvpIndexForFan(fan, cleanHandle);
 
+  const existingMvp = existingIdx >= 0 ? appState.mvps[existingIdx] : null;
+  const keepCustomPhoto = hasCustomPhoto(existingMvp);
+
   const nextLevel = Math.min(50, Math.max(1, Number(fan.level)));
   const entry = {
     id: existingIdx >= 0 ? appState.mvps[existingIdx].id : (fan.userId ? `live-${fan.userId}` : `live-${Date.now()}`),
     nickname: fan.nickname || cleanHandle || 'MVP Fan',
     username: cleanHandle || fan.username || '',
     level: existingIdx >= 0 ? Math.max(appState.mvps[existingIdx].level || 0, nextLevel) : nextLevel,
-    avatarUrl: resolvedAvatar || (existingIdx >= 0 ? appState.mvps[existingIdx].avatarUrl : ''),
+    avatarUrl: keepCustomPhoto
+      ? existingMvp.avatarUrl
+      : resolvedAvatar || (existingIdx >= 0 ? appState.mvps[existingIdx].avatarUrl : ''),
+    ...(keepCustomPhoto ? { tiktokAvatarUrl: resolvedAvatar || existingMvp.tiktokAvatarUrl || '' } : {}),
     clubName: fan.clubName || appState.config.clubTitle || 'CLUB DE FANS',
     source: existingIdx >= 0 && appState.mvps[existingIdx].source === 'manual' ? 'hybrid' : 'live',
     updatedAt: new Date().toISOString()
@@ -247,7 +313,10 @@ detector.on('levelUp', async (event) => {
   // Asegurar foto CORS-safe también en alertas en tiempo real
   const cleanHandle = sanitizeHandle(event.username || '');
   let safeAvatar = event.avatarUrl || '';
-  if (safeAvatar && safeAvatar.startsWith('http')) {
+  const ownPhoto = customPhotoUrlForUser(event);
+  if (ownPhoto) {
+    safeAvatar = ownPhoto;
+  } else if (safeAvatar && safeAvatar.startsWith('http')) {
     if (cleanHandle) {
       const cached = await cacheAvatarImage(cleanHandle, safeAvatar);
       safeAvatar = cached || `/api/avatar-proxy?url=${encodeURIComponent(safeAvatar)}`;
@@ -270,6 +339,8 @@ detector.on('levelUp', async (event) => {
 });
 
 async function resolveSafeLiveAvatar(user) {
+  const ownPhoto = customPhotoUrlForUser(user);
+  if (ownPhoto) return ownPhoto;
   const cleanHandle = sanitizeHandle(user?.username || '');
   const rawUrl = String(user?.avatarUrl || '');
   if (rawUrl.startsWith('/api/avatar')) return rawUrl;
@@ -566,6 +637,17 @@ app.get('/api/avatar/:handle', async (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.setHeader('Access-Control-Allow-Origin', '*');
   return res.sendFile(filePath);
+});
+
+app.get('/api/mvp-photo/:id', (req, res) => {
+  const m = appState.mvps.find((x) => x.id === req.params.id);
+  if (!hasCustomPhoto(m)) return res.status(404).end();
+  const match = String(m.avatarUrl).match(/^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/);
+  if (!match) return res.status(404).end();
+  res.setHeader('Content-Type', `image/${match[1] === 'jpg' ? 'jpeg' : match[1]}`);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  return res.send(Buffer.from(match[2], 'base64'));
 });
 
 app.get('/api/avatar-proxy', async (req, res) => {
@@ -910,13 +992,17 @@ async function addOrUpdateManualMvp({ username, level, nickname = '', clubName =
     ? appState.mvps.findIndex((m) => sanitizeHandle(m.username).toLowerCase() === cleanHandle.toLowerCase())
     : -1;
 
+  const keepCustomPhoto = existingIdx >= 0 && hasCustomPhoto(appState.mvps[existingIdx]);
   const finalNickname = Array.from(customNick || profile.nickname || cleanHandle).slice(0, 40).join('');
   const entry = {
     id: existingIdx >= 0 ? appState.mvps[existingIdx].id : `mvp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     nickname: finalNickname,
     username: cleanHandle,
     level: lvl,
-    avatarUrl: profile.avatarUrl || (existingIdx >= 0 ? appState.mvps[existingIdx].avatarUrl : ''),
+    avatarUrl: keepCustomPhoto
+      ? appState.mvps[existingIdx].avatarUrl
+      : profile.avatarUrl || (existingIdx >= 0 ? appState.mvps[existingIdx].avatarUrl : ''),
+    ...(keepCustomPhoto ? { tiktokAvatarUrl: profile.avatarUrl || appState.mvps[existingIdx].tiktokAvatarUrl || '' } : {}),
     clubName: String(clubName).trim() || appState.config.clubTitle || 'CLUB DE FANS',
     source: existingIdx >= 0 && appState.mvps[existingIdx].source === 'live' ? 'hybrid' : 'manual',
     updatedAt: new Date().toISOString()
@@ -1012,7 +1098,7 @@ app.patch('/api/mvps/:id', async (req, res) => {
   if (idx < 0) return res.status(404).json({ ok: false, error: 'MVP no encontrado.' });
 
   const target = appState.mvps[idx];
-  const { level, nickname, username, refreshAvatar, avatarDataUrl } = req.body || {};
+  const { level, nickname, username, refreshAvatar, avatarDataUrl, removeCustomPhoto } = req.body || {};
   let refreshInfo = null;
 
   if (level !== undefined) {
@@ -1025,16 +1111,31 @@ app.patch('/api/mvps/:id', async (req, res) => {
     target.username = sanitizeHandle(username);
   }
   if (typeof avatarDataUrl === 'string' && avatarDataUrl.startsWith('data:image/')) {
-    if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(avatarDataUrl) && avatarDataUrl.length < 220000) {
+    if (CUSTOM_PHOTO_RE.test(avatarDataUrl) && avatarDataUrl.length < CUSTOM_PHOTO_MAX_CHARS) {
+      // Guardar la foto de TikTok actual para volver a ella cuando quite la personalizada
+      if (!hasCustomPhoto(target) && target.avatarUrl && !String(target.avatarUrl).startsWith('data:')) {
+        target.tiktokAvatarUrl = target.avatarUrl;
+      }
       target.avatarUrl = avatarDataUrl;
+      target.customPhoto = true;
+      target.customPhotoAt = new Date().toISOString();
     } else {
       return res.status(400).json({ ok: false, error: 'Foto demasiado pesada o formato inválido.' });
     }
   }
+  if (removeCustomPhoto === true && hasCustomPhoto(target)) {
+    target.avatarUrl = tiktokPhotoFallback(target);
+    target.customPhoto = false;
+    delete target.customPhotoAt;
+    delete target.tiktokAvatarUrl;
+  }
   if (refreshAvatar && target.username) {
     const profile = await lookupTikTokProfile(target.username);
     refreshInfo = { found: profile.found, hasPhoto: Boolean(profile.avatarUrl), reason: profile.reason || '' };
-    if (profile.avatarUrl) target.avatarUrl = profile.avatarUrl;
+    if (profile.avatarUrl) {
+      if (hasCustomPhoto(target)) target.tiktokAvatarUrl = profile.avatarUrl;
+      else target.avatarUrl = profile.avatarUrl;
+    }
     if (!nickname && profile.found && profile.nickname && target.nickname === target.username) {
       target.nickname = Array.from(profile.nickname).slice(0, 40).join('');
     }

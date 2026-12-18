@@ -126,6 +126,10 @@ const RECENT_WORDS = 14;
 const STRONG_WINDOW = 6;
 const WEAK_WINDOW = 5;
 const ARMED_WINDOW = 4;
+// Tiempo mínimo entre dos comandos distintos (una corrección rápida tarda más que esto en decirse)
+const CORRECTION_MIN_MS = 600;
+// iPad: tras un comando, si en este tiempo el micrófono no entregó nada, se reconecta (pudo quedar sordo con el sonido)
+const AFTER_COMMAND_CHECK_MS = 2200;
 
 function buildWakeConfig(wakeWord, extraAliases = '') {
   const clean = normalizeSpeech(wakeWord) || 'lays';
@@ -173,7 +177,7 @@ function weakFollowUpOk(w) {
   if (a === 'modo' && TECNO_WORDS.has(b)) return true;
   if (OFF_WORDS.has(a) && (TECNO_WORDS.has(b) || (b === 'modo' && TECNO_WORDS.has(c)))) return true;
   if (a === 'superfan' || a === 'superfans' || (a === 'super' && (b === 'fan' || b === 'fans'))) return true;
-  if (a === 'club' || (a === 'volver' && b === 'al' && c === 'club')) return true;
+  if (a === 'club' || a === 'cancelar' || (a === 'volver' && b === 'al' && c === 'club')) return true;
   return false;
 }
 
@@ -478,6 +482,8 @@ export class LaysVoiceAssistant {
   stop() {
     this.active = false;
     this.stopWatchdog();
+    if (this.afterCommandTimer) clearTimeout(this.afterCommandTimer);
+    this.afterCommandTimer = null;
     this.disarm();
     this.lastChunkText = '';
     this.handledText.clear();
@@ -764,7 +770,7 @@ export class LaysVoiceAssistant {
       return { action: isSuper ? 'superfan' : 'subscriber', count: 1, simulate, label: isSuper ? 'Super Fan' : 'Suscriptor' };
     }
     // 6. Volver al Club de Fans / Desactivar ranking
-    if (/\b(club|normal|volver|regresar|quitar|desactivar|cerrar|terminar|fans|mvp|mvps|carrusel)\b/.test(t)) {
+    if (/\b(club|normal|volver|regresar|quitar|desactivar|cerrar|terminar|cancelar|cancela|fans|mvp|mvps|carrusel)\b/.test(t)) {
       return { action: 'club', count: 3, simulate: false, label: 'Volver al Club de Fans' };
     }
     // 7. Siguiente MVP
@@ -806,14 +812,16 @@ export class LaysVoiceAssistant {
       return false;
     }
 
-    // Deduplicación estricta: 4.5s para el mismo comando y 1.6s entre cualquier comando consecutivo
+    // El MISMO comando no se repite en 4.5 s (Safari corrige el texto y lo vuelve a mandar).
+    // Uno DISTINTO con un "Lays" nuevo es una corrección ("Lays top batalla… no, Lays top donadores"):
+    // reemplaza al anterior enseguida. Solo se espera un instante para que no salgan dos de un mismo texto.
     const sig = `${intent.action}:${intent.count}:${intent.simulate}`;
     const now = Date.now();
     if (now - this.lastCommandAt < 4500 && sig === this.lastCommandSig) {
       return true;
     }
-    if (now - this.lastCommandAt < 1600) {
-      return true;
+    if (now - this.lastCommandAt < CORRECTION_MIN_MS) {
+      return false; // sin marcarlo como usado: si de verdad es una corrección, sale con el siguiente texto
     }
 
     this.lastCommandAt = now;
@@ -830,7 +838,22 @@ export class LaysVoiceAssistant {
       this.onCommand({ ...intent, rawText });
     }
     if (this.onDiag) this.onDiag(`comando: ${intent.label} ← "${String(rawText).slice(0, 60)}"`);
-    if (this.env.isIOS) this.recycle('después de un comando', 1800);
+    if (this.env.isIOS) this.checkHearingAfterCommand(now);
     return true;
+  }
+
+  /**
+   * iPad: el sonido de confirmación puede dejar sordo al reconocimiento de Safari. Antes se reconectaba SIEMPRE
+   * a los 1.8 s y en ese medio segundo se perdía lo que ella dijera (por ejemplo, la corrección del comando).
+   * Ahora solo se reconecta si desde el comando no llegó ningún texto; si la sigue oyendo, no se toca.
+   */
+  checkHearingAfterCommand(commandAt) {
+    if (this.afterCommandTimer) clearTimeout(this.afterCommandTimer);
+    this.afterCommandTimer = setTimeout(() => {
+      this.afterCommandTimer = null;
+      if (!this.active || this.lastCommandAt !== commandAt) return;
+      if (this.lastResultAt > commandAt) return; // sigue entregando texto: está oyendo bien
+      this.recycle('sin texto después de un comando');
+    }, AFTER_COMMAND_CHECK_MS);
   }
 }

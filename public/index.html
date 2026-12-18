@@ -141,6 +141,7 @@
       <button class="tab-btn" data-tab="rankings">⚔️ Tops</button>
       <button class="tab-btn" data-tab="cloud">☁️ Nube</button>
       <button class="tab-btn" data-tab="test">🚀 Probar</button>
+      <button class="tab-btn" data-tab="history">📅 Historial</button>
     </nav>
 
     <div class="studio-body">
@@ -656,6 +657,31 @@
             <button class="btn btn-ghost btn-sm quick-lvl" data-idx="5" data-lvl="42">5 · Nv.42 MVP Cósmico</button>
             <button class="btn btn-primary btn-sm quick-lvl" data-idx="6" data-lvl="50">6 · ✦ Nv.50 HOLO SUPREMO</button>
           </div>
+        </div>
+      </section>
+
+      <!-- TAB 7: HISTORIAL DE CADA LIVE (tops completos + lo que pasó, por fecha y con filtros) -->
+      <section class="tab-panel" data-panel="history">
+        <div class="box">
+          <h3>📅 Historial de tus LIVES</h3>
+          <p class="small-note">Todo lo que pasó en cada LIVE de la cuenta conectada. Los tops son de <strong>todo el LIVE</strong> (aunque la conexión se corte). Se guarda en tu cuenta.</p>
+          <label class="field-label" for="hist-date">Fecha del LIVE</label>
+          <select id="hist-date" class="input"></select>
+          <div id="hist-session-info" class="small-note hist-session-info"></div>
+          <div id="hist-filters" class="hist-filters">
+            <button class="hist-chip active" data-filter="summary">📊 Resumen</button>
+            <button class="hist-chip" data-filter="taptap">❤️ Tap Tap</button>
+            <button class="hist-chip" data-filter="donors">💎 Donadores</button>
+            <button class="hist-chip" data-filter="chat">💬 Chat</button>
+            <button class="hist-chip" data-filter="battle">⚔️ Batallas</button>
+            <button class="hist-chip" data-filter="levelup">⬆️ Niveles</button>
+            <button class="hist-chip" data-filter="sub">⭐ Suscriptores</button>
+            <button class="hist-chip" data-filter="mvp">🏆 MVP nuevos</button>
+            <button class="hist-chip" data-filter="show">📺 Tops mostrados</button>
+          </div>
+          <input id="hist-search" class="input hist-search" type="search" placeholder="Buscar por nombre o @usuario…" autocomplete="off" />
+          <div id="hist-body" class="hist-body"><div class="small-note">Cargando historial…</div></div>
+          <button id="hist-refresh" class="btn btn-ghost btn-sm">🔄 Actualizar</button>
         </div>
       </section>
     </div>

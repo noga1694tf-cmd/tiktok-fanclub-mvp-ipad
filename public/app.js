@@ -2009,7 +2009,9 @@ laysVoice = new LaysVoiceAssistant({
   extraAliases: config.voiceAliases || '',
   defaultCount: config.voiceDefaultCount || 3,
   onArmed: (armed) => {
-    if (armed) sound.playVoiceWake();
+    // En iPad, un sonido justo después de "Lays" deja sordo al reconocimiento de Safari y se pierde el comando:
+    // ahí solo se avisa en pantalla ("Lays activada")
+    if (armed && !laysVoice?.env?.isIOS) sound.playVoiceWake();
   },
   onActivity: (kind) => {
     // 'sound' = el micrófono oye algo ahora mismo; 'quiet' = volvió el silencio
@@ -2017,6 +2019,7 @@ laysVoice = new LaysVoiceAssistant({
     renderMicIndicator();
   },
   onStatus: ({ state, detail, active, wakeWord, problem }) => {
+    if (state !== voiceUi.state || problem) sendVoiceDiag('estado', `${state}${problem ? ' · ' + problem.title : ''} · ${detail}`);
     voiceUi.state = state;
     voiceUi.detail = detail;
     voiceUi.problem = problem || null;
@@ -2042,7 +2045,12 @@ laysVoice = new LaysVoiceAssistant({
     if (state === 'armed') showVoiceToast('Te escucho… di tu comando', false);
     if (state === 'error' || state === 'unsupported') showVoiceToast(detail, true);
   },
-  onTranscript: (text, _isFinal, engaged) => {
+  onTranscript: (text, isFinal, engaged) => {
+    // Lo que el micrófono entendió (como mucho una línea cada 2.5 s, salvo cuando detecta "Lays")
+    if (engaged || isFinal || Date.now() - voiceDiagHeardAt > 2500) {
+      voiceDiagHeardAt = Date.now();
+      sendVoiceDiag(engaged ? 'oyó-lays' : 'oyó', text);
+    }
     voiceUi.heard = String(text || '');
     voiceUi.heardEngaged = Boolean(engaged);
     voiceUi.heardAt = Date.now();
@@ -2099,6 +2107,27 @@ laysVoice = new LaysVoiceAssistant({
     triggerLiveRanking(cmd.action, { count: cmd.count, simulate: cmd.simulate, source: 'voice' });
   }
 });
+
+// Cada sonido de la página puede dejar sordo al reconocimiento de Safari (iPad): avisarle para que se reconecte si hace falta
+['playLevelUp', 'playVoiceConfirm', 'playVoiceWake'].forEach((name) => {
+  const original = typeof sound[name] === 'function' ? sound[name].bind(sound) : null;
+  if (!original) return;
+  sound[name] = (...args) => {
+    if (laysVoice) laysVoice.noteAudioPlayback();
+    return original(...args);
+  };
+});
+
+// Diagnóstico de la voz: el servidor anota en sus registros (Render › Logs) qué pasa con "Lays" en cada pantalla
+let voiceDiagHeardAt = 0;
+function sendVoiceDiag(kind, text) {
+  try {
+    const env = laysVoice?.env || {};
+    const device = env.isIOS ? (env.isIOSHomeScreen ? 'iPad-icono' : env.isOtherIOSBrowser ? 'iPad-otro-navegador' : 'iPad-Safari') : 'PC';
+    socket.emit('voice:diag', { kind, device, text: String(text || '').slice(0, 140) });
+  } catch { /* noop */ }
+}
+if (laysVoice) laysVoice.onDiag = (text) => sendVoiceDiag('evento', text);
 
 function isVoiceManuallyOff() {
   try {
@@ -2300,7 +2329,7 @@ if ($('btn-live-return-club')) {
 }
 if ($('btn-live-reset')) {
   $('btn-live-reset').addEventListener('click', async () => {
-    if (!window.confirm('¿Reiniciar los contadores de Donadores, Tap Tap, Chat y Batalla de este LIVE?')) return;
+    if (!window.confirm('¿Reiniciar los contadores de Donadores, Tap Tap, Chat y Batalla de este LIVE?\n\nLo que llevas se queda guardado en 📅 Historial y desde ahora se cuenta como un LIVE nuevo.')) return;
     await fetch('/api/live/reset', { method: 'POST' });
     if ($('live-rank-msg')) $('live-rank-msg').textContent = '✅ Contadores del LIVE reiniciados.';
   });
@@ -2340,7 +2369,10 @@ function stopRaveEnergyLoop() {
 function syncTechnoVisualState(active, restartAudio = false) {
   const on = Boolean(active);
   engine.setTechnoMode(on);
-  if (laysVoice) laysVoice.setMusicPlaying(on);
+  if (laysVoice) {
+    laysVoice.setMusicPlaying(on);
+    laysVoice.noteAudioPlayback();
+  }
 
   if ($('cfg-techno-mode')) $('cfg-techno-mode').checked = on;
   if ($('btn-techno-toggle')) {
@@ -2409,3 +2441,282 @@ window.addEventListener('pointerdown', () => {
     ravePlayer.play(false);
   }
 }, { passive: true });
+
+
+// =========================================================================
+// HISTORIAL DE LIVES (pestaña 📅 Historial del Studio): por fecha y con filtros
+// =========================================================================
+// Zona horaria de este dispositivo: el servidor la usa para separar el historial por fechas
+function sendClientTimeZone() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz) socket.emit('client:timezone', tz);
+  } catch { /* noop */ }
+}
+sendClientTimeZone();
+socket.on('connect', sendClientTimeZone);
+
+const historyUi = { sessions: [], currentId: '', selectedId: '', record: null, filter: 'summary', search: '', lastReloadAt: 0 };
+const HIST_TOPS = {
+  taptap: { key: 'tappers', unit: 'taps', title: '❤️ Top Tap Tap · todo el LIVE' },
+  donors: { key: 'donors', unit: 'monedas', title: '💎 Top Donadores · todo el LIVE' },
+  chat: { key: 'chatters', unit: 'mensajes', title: '💬 Más activos del chat · todo el LIVE' }
+};
+const HIST_EVENT_TITLES = {
+  battle: '⚔️ Batallas PK',
+  levelup: '⬆️ Subidas de nivel',
+  sub: '⭐ Suscriptores y Super Fans',
+  mvp: '🏆 Nuevos MVP',
+  show: '📺 Tops mostrados en pantalla'
+};
+const HIST_SHOW_NAMES = { battle: 'Top Batalla', donors: 'Top Donadores', taptap: 'Top Tap Tap', chat: 'Top Chat', superfan: 'Super Fan', subscriber: 'Suscriptor' };
+const HIST_SOURCE_NAMES = { voice: 'por voz (Lays)', studio: 'desde el Studio', control: 'desde el control remoto' };
+const MEDALS = ['👑', '🥈', '🥉'];
+
+const histNum = (n) => Number(n || 0).toLocaleString('es-MX');
+const histTime = (ms) => new Date(ms).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+function histDateLabel(dateKey) {
+  const [y, m, d] = String(dateKey || '').split('-').map(Number);
+  if (!y) return String(dateKey || '');
+  return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+const histNorm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+// Inicial siempre visible; la foto (si ya está guardada) se pone encima. Las que no existen no se vuelven a pedir.
+const histNoPhoto = new Set();
+function histAvatar(u) {
+  const initial = (Array.from(String(u.nickname || u.username || '?').trim())[0] || '?').toUpperCase();
+  const handle = String(u.username || '').replace(/^@/, '').toLowerCase();
+  const img = handle && !histNoPhoto.has(handle)
+    ? `<img loading="lazy" alt="" data-h="${escapeHtml(handle)}" src="/api/avatar/${encodeURIComponent(handle)}?cache=1" />`
+    : '';
+  return `<span class="hist-avatar">${escapeHtml(initial)}${img}</span>`;
+}
+$('hist-body')?.addEventListener('error', (e) => {
+  if (e.target?.tagName !== 'IMG') return;
+  histNoPhoto.add(e.target.dataset.h);
+  e.target.remove();
+}, true);
+
+function histUserRow(u, idx, unit) {
+  return `<div class="hist-row">
+    <span class="hist-rank">${MEDALS[idx] || '#' + (idx + 1)}</span>${histAvatar(u)}
+    <span class="hist-who"><strong>${escapeHtml(u.nickname || u.username || 'Fan')}</strong><span>${u.username ? '@' + escapeHtml(u.username) : ''}</span></span>
+    <span class="hist-val">${histNum(u.score)} ${escapeHtml(Number(u.score) === 1 ? unit.replace(/s$/, '') : unit)}</span>
+  </div>`;
+}
+
+function histEventText(e) {
+  switch (e.type) {
+    case 'battle': {
+      const result = e.hostScore > e.rivalScore ? 'ganada' : e.hostScore < e.rivalScore ? 'perdida' : 'empate';
+      return {
+        icon: '⚔️',
+        main: `Batalla ${result}: ${histNum(e.hostScore)} vs ${histNum(e.rivalScore)}`,
+        sub: (e.top3 || []).map((u, i) => `${MEDALS[i]} ${u.nickname} (${histNum(u.score)})`).join(' · ')
+      };
+    }
+    case 'levelup':
+      return { icon: '⬆️', main: `${e.nickname} subió a Nv. ${e.level}`, sub: e.username ? '@' + e.username : '' };
+    case 'sub':
+      return { icon: e.kind === 'superfan' ? '💜' : '⭐', main: `${e.nickname} · ${e.kind === 'superfan' ? 'nuevo Super Fan' : 'nuevo suscriptor'}`, sub: e.username ? '@' + e.username : '' };
+    case 'mvp':
+      return { icon: '🏆', main: `${e.nickname} entró a los MVP (Nv. ${e.level})`, sub: e.username ? '@' + e.username : '' };
+    case 'show':
+      return { icon: '📺', main: `${HIST_SHOW_NAMES[e.category] || e.category} ${HIST_SOURCE_NAMES[e.source] || ''}`.trim(), sub: (e.names || []).join(' · ') };
+    default:
+      return { icon: '•', main: e.type, sub: '' };
+  }
+}
+
+function histEventRow(e) {
+  const { icon, main, sub } = histEventText(e);
+  return `<div class="hist-row">
+    <span class="hist-time">${histTime(e.t)}</span><span class="hist-rank">${icon}</span>
+    <span class="hist-who"><strong>${escapeHtml(main)}</strong>${sub ? `<span>${escapeHtml(sub)}</span>` : ''}</span>
+  </div>`;
+}
+
+function histMatchesSearch(...fields) {
+  const q = histNorm(historyUi.search.trim());
+  return !q || fields.some((f) => histNorm(f).includes(q));
+}
+
+function renderHistoryChips() {
+  const r = historyUi.record;
+  const counts = r
+    ? {
+        taptap: r.tappers.length,
+        donors: r.donors.length,
+        chat: r.chatters.length,
+        battle: r.totals.battles,
+        levelup: r.totals.levelUps,
+        sub: r.totals.subs,
+        mvp: r.totals.mvps,
+        show: r.totals.shows
+      }
+    : {};
+  document.querySelectorAll('#hist-filters .hist-chip').forEach((chip) => {
+    if (!chip.dataset.label) chip.dataset.label = chip.textContent;
+    const c = counts[chip.dataset.filter];
+    chip.innerHTML = `${escapeHtml(chip.dataset.label)}${c ? `<span class="hist-count">${c}</span>` : ''}`;
+    chip.classList.toggle('active', chip.dataset.filter === historyUi.filter);
+  });
+}
+
+function renderHistoryBody() {
+  const body = $('hist-body');
+  if (!body) return;
+  renderHistoryChips();
+  const r = historyUi.record;
+  const searchEl = $('hist-search');
+  if (searchEl) searchEl.style.display = historyUi.filter === 'summary' ? 'none' : '';
+  if (!r) {
+    body.innerHTML = historyUi.sessions.length
+      ? '<div class="hist-empty">Elige una fecha.</div>'
+      : `<div class="hist-empty">Todavía no hay LIVES guardados. El historial empieza solo cuando la página se conecta al LIVE${config.tiktokUsername ? ' de @' + escapeHtml(config.tiktokUsername) : ''}.</div>`;
+    return;
+  }
+
+  const f = historyUi.filter;
+  if (f === 'summary') {
+    const t = r.totals;
+    const tiles = [
+      ['❤️', 'Tap Tap', t.likes], ['💎', 'Monedas', t.coins], ['💬', 'Mensajes', t.messages], ['⚔️', 'Batallas', t.battles],
+      ['⬆️', 'Subidas de nivel', t.levelUps], ['⭐', 'Suscriptores', t.subs], ['🏆', 'MVP nuevos', t.mvps], ['📺', 'Tops mostrados', t.shows]
+    ];
+    const tops = Object.entries(HIST_TOPS)
+      .map(([cat, meta]) => {
+        const list = r[meta.key].slice(0, 3);
+        return `<div class="hist-sub-title">${meta.title}</div>${list.length ? list.map((u, i) => histUserRow(u, i, meta.unit)).join('') : '<div class="hist-empty">Sin datos.</div>'}`;
+      })
+      .join('');
+    const lastEvents = r.events.slice(-6).reverse();
+    body.innerHTML = `<div class="hist-totals">${tiles.map(([ic, label, v]) => `<div class="hist-total">${ic} ${label}<strong>${histNum(v)}</strong></div>`).join('')}</div>
+      ${tops}
+      <div class="hist-sub-title">🕒 Últimos momentos</div>
+      ${lastEvents.length ? lastEvents.map(histEventRow).join('') : '<div class="hist-empty">Todavía no pasó nada especial.</div>'}`;
+    return;
+  }
+
+  if (HIST_TOPS[f]) {
+    const meta = HIST_TOPS[f];
+    const all = r[meta.key];
+    const rows = all
+      .map((u, i) => ({ u, i }))
+      .filter(({ u }) => histMatchesSearch(u.nickname, u.username));
+    body.innerHTML = `<div class="hist-sub-title">${meta.title}</div>${
+      rows.length ? rows.map(({ u, i }) => histUserRow(u, i, meta.unit)).join('') : '<div class="hist-empty">Nadie con ese nombre en este top.</div>'
+    }`;
+    if (!all.length) body.innerHTML = `<div class="hist-sub-title">${meta.title}</div><div class="hist-empty">Sin datos en este LIVE.</div>`;
+    return;
+  }
+
+  const events = r.events
+    .filter((e) => e.type === f)
+    .filter((e) => {
+      const { main, sub } = histEventText(e);
+      return histMatchesSearch(main, sub, e.username);
+    })
+    .reverse();
+  body.innerHTML = `<div class="hist-sub-title">${HIST_EVENT_TITLES[f] || ''}</div>${
+    events.length ? events.map(histEventRow).join('') : '<div class="hist-empty">Nada de esto en este LIVE.</div>'
+  }`;
+}
+
+function renderHistorySelect() {
+  const sel = $('hist-date');
+  if (!sel) return;
+  const byDate = new Map();
+  for (const sess of historyUi.sessions) {
+    if (!byDate.has(sess.date)) byDate.set(sess.date, []);
+    byDate.get(sess.date).push(sess);
+  }
+  sel.innerHTML = Array.from(byDate.entries())
+    .map(([date, list]) => `<optgroup label="${escapeHtml(histDateLabel(date))}">${list
+      .map((sess) => {
+        const span = `${histTime(sess.startedAt)} – ${sess.isOpen ? 'ahora' : histTime(sess.lastActivityAt)}`;
+        return `<option value="${escapeHtml(sess.id)}">${escapeHtml(`${span} · @${sess.account}${sess.isOpen ? ' · 🔴 EN VIVO' : ''}`)}</option>`;
+      })
+      .join('')}</optgroup>`)
+    .join('');
+  if (!historyUi.sessions.length) sel.innerHTML = '<option value="">Sin LIVES guardados</option>';
+  sel.value = historyUi.selectedId;
+}
+
+function renderHistoryInfo() {
+  const el = $('hist-session-info');
+  if (!el) return;
+  const r = historyUi.record;
+  if (!r) {
+    el.textContent = '';
+    return;
+  }
+  el.textContent = `@${r.account} · ${histDateLabel(r.date)} · ${histTime(r.startedAt)} → ${r.isOpen ? 'en vivo ahora (se actualiza solo)' : histTime(r.lastActivityAt)}`;
+}
+
+async function loadHistoryRecord(id) {
+  if (!id) {
+    historyUi.record = null;
+    renderHistoryInfo();
+    renderHistoryBody();
+    return;
+  }
+  try {
+    const res = await fetch(`/api/history/${encodeURIComponent(id)}`);
+    const d = await res.json();
+    if (historyUi.selectedId !== id) return; // eligió otra fecha mientras cargaba
+    historyUi.record = d.ok ? d.record : null;
+  } catch {
+    historyUi.record = null;
+  }
+  historyUi.lastReloadAt = Date.now();
+  renderHistoryInfo();
+  renderHistoryBody();
+}
+
+async function loadHistoryList() {
+  try {
+    const res = await fetch('/api/history');
+    const d = await res.json();
+    historyUi.sessions = Array.isArray(d.sessions) ? d.sessions : [];
+    historyUi.currentId = d.currentId || '';
+  } catch {
+    historyUi.sessions = [];
+  }
+  if (!historyUi.sessions.some((sess) => sess.id === historyUi.selectedId)) {
+    historyUi.selectedId = historyUi.currentId || historyUi.sessions[0]?.id || '';
+  }
+  renderHistorySelect();
+  await loadHistoryRecord(historyUi.selectedId);
+}
+
+function isHistoryTabVisible() {
+  const panel = document.querySelector('.tab-panel[data-panel="history"]');
+  return Boolean(panel?.classList.contains('active')) && Boolean($('studio-drawer')?.classList.contains('open'));
+}
+
+document.querySelector('.tab-btn[data-tab="history"]')?.addEventListener('click', () => loadHistoryList());
+$('hist-refresh')?.addEventListener('click', () => loadHistoryList());
+$('hist-date')?.addEventListener('change', (e) => {
+  historyUi.selectedId = e.target.value;
+  loadHistoryRecord(historyUi.selectedId);
+});
+$('hist-filters')?.addEventListener('click', (e) => {
+  const chip = e.target.closest('.hist-chip');
+  if (!chip) return;
+  historyUi.filter = chip.dataset.filter;
+  renderHistoryBody();
+});
+$('hist-search')?.addEventListener('input', (e) => {
+  historyUi.search = e.target.value;
+  renderHistoryBody();
+});
+// LIVE en curso: se actualiza solo mientras la pestaña está abierta
+socket.on('history:changed', ({ id } = {}) => {
+  if (!isHistoryTabVisible()) return;
+  if (id && id !== historyUi.selectedId && historyUi.sessions.some((sess) => sess.id === id)) return;
+  if (Date.now() - historyUi.lastReloadAt < 5000) return;
+  if (!historyUi.sessions.some((sess) => sess.id === id)) loadHistoryList();
+  else loadHistoryRecord(historyUi.selectedId);
+});

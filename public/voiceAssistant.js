@@ -127,7 +127,7 @@ function buildWakeConfig(wakeWord, extraAliases = '') {
     }
     for (const w of [
       'likes', 'like', 'lights', 'light', 'lites', 'lite', 'life', 'laif',
-      'live', 'lives', 'ley', 'les', 'luis', 'lewis', 'lisa', 'liz', 'ice', 'ais', 'eyes', 'nice', 'veces'
+      'live', 'lives', 'ley', 'lei', 'les', 'luis', 'lewis', 'lisa', 'liz', 'ice', 'ais', 'eyes', 'nice', 'veces'
     ]) {
       contextual.add(w);
     }
@@ -181,8 +181,18 @@ export class LaysVoiceAssistant {
 
     this.lastCommandAt = 0;
     this.lastCommandSig = '';
-    this.handledResultIndices = new Set();
+    // Texto de cada resultado que ya disparó un comando. Safari (iPad) junta todo lo que se dice en UN solo
+    // resultado que va creciendo: antes ese resultado quedaba bloqueado y ya no se oía ningún otro comando.
+    this.handledText = new Map();
     this.lastChunkText = '';
+    // Vigilante para Safari del iPad, que a veces deja de entregar texto sin avisar
+    this.lastEventAt = 0;
+    this.lastResultAt = 0;
+    this.lastSpeechAt = 0;
+    this.audioPlayedAt = 0;
+    this.watchdogTimer = null;
+    this.recycleTimer = null;
+    this.onDiag = null; // (texto) => anota en el servidor qué le pasa a la voz
     this.lastChunkAt = 0;
   }
 
@@ -332,9 +342,10 @@ export class LaysVoiceAssistant {
       // Se arranca YA, dentro del toque, y sin abrir otro stream de micrófono que compita por el audio del iPad.
       this.active = true;
       this.lastChunkText = '';
-      this.handledResultIndices.clear();
+      this.handledText.clear();
       this.emitStatus('connecting', 'Conectando micrófono…');
       this.spawnRecognition();
+      this.startWatchdog();
       return true;
     }
 
@@ -352,9 +363,70 @@ export class LaysVoiceAssistant {
 
     this.active = true;
     this.lastChunkText = '';
-    this.handledResultIndices.clear();
+    this.handledText.clear();
     this.spawnRecognition();
+    this.startWatchdog();
     return true;
+  }
+
+  /** La página va a sonar (efecto, campana, música): en iPad eso puede dejar sordo al reconocimiento. */
+  noteAudioPlayback() {
+    this.audioPlayedAt = Date.now();
+  }
+
+  /** Cierra el reconocimiento actual y abre uno nuevo (la ventana de "Lays activada" se mantiene). */
+  recycle(reason = '', delayMs = 0) {
+    if (!this.active) return;
+    if (this.recycleTimer) clearTimeout(this.recycleTimer);
+    this.recycleTimer = setTimeout(() => {
+      this.recycleTimer = null;
+      if (!this.active) return;
+      if (this.onDiag) this.onDiag(`reconectando el micrófono (${reason})`);
+      const old = this.recognition;
+      this.recognition = null;
+      if (old) {
+        try {
+          old.onend = null;
+          old.onerror = null;
+          old.onresult = null;
+          old.abort();
+        } catch { /* noop */ }
+      }
+      this.handledText.clear();
+      this.lastEventAt = Date.now();
+      if (this.restartTimer) clearTimeout(this.restartTimer);
+      this.restartTimer = setTimeout(() => {
+        if (this.active) this.spawnRecognition();
+      }, 300);
+    }, delayMs);
+  }
+
+  /** Solo en iPad/iPhone: Safari puede quedarse "escuchando" sin entregar nada; si pasa, se reconecta solo. */
+  startWatchdog() {
+    if (this.watchdogTimer || !this.env.isIOS) return;
+    this.watchdogTimer = setInterval(() => {
+      if (!this.active || !this.recognition || this.recycleTimer) return;
+      const now = Date.now();
+      // 1) Sonó algo de la página y desde entonces el reconocimiento no dio ninguna señal
+      if (this.audioPlayedAt > this.lastEventAt && now - this.audioPlayedAt > 3500) {
+        this.recycle('después de un sonido de la página');
+        return;
+      }
+      // 2) Oyó a alguien hablar pero en 8 s no llegó ningún texto
+      if (!this.musicPlaying && this.lastSpeechAt > this.lastResultAt && now - this.lastSpeechAt > 8000 && now - this.lastResultAt > 8000) {
+        this.recycle('oyó voz pero no entregó texto');
+        return;
+      }
+      // 3) Mucho rato sin ninguna señal del micrófono
+      if (now - this.lastEventAt > 20000) this.recycle('20 s sin señales');
+    }, 2000);
+  }
+
+  stopWatchdog() {
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = null;
+    if (this.recycleTimer) clearTimeout(this.recycleTimer);
+    this.recycleTimer = null;
   }
 
   /** Traduce un error del reconocimiento a un problema entendible según el dispositivo. */
@@ -369,9 +441,10 @@ export class LaysVoiceAssistant {
 
   stop() {
     this.active = false;
+    this.stopWatchdog();
     this.disarm();
     this.lastChunkText = '';
-    this.handledResultIndices.clear();
+    this.handledText.clear();
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -401,10 +474,12 @@ export class LaysVoiceAssistant {
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 4;
-    this.handledResultIndices.clear();
+    this.handledText.clear();
 
     rec.onstart = () => {
       this.everStarted = true;
+      this.lastEventAt = Date.now();
+      this.lastResultAt = Date.now();
       if (Date.now() >= this.armedUntil) {
         this.emitStatus('listening', `En espera de "${this.wakeWord}" (solo voz)…`);
       }
@@ -412,19 +487,27 @@ export class LaysVoiceAssistant {
 
     // Señales de que el micrófono SÍ está oyendo (para el indicador visual)
     const activity = (kind) => () => {
-      if (this.recognition === rec && this.onActivity) this.onActivity(kind);
+      if (this.recognition !== rec) return;
+      this.lastEventAt = Date.now();
+      if (this.onActivity) this.onActivity(kind);
+    };
+    rec.onaudiostart = () => {
+      if (this.recognition === rec) this.lastEventAt = Date.now();
     };
     rec.onsoundstart = activity('sound');
-    rec.onspeechstart = activity('sound');
+    rec.onspeechstart = () => {
+      if (this.recognition !== rec) return;
+      this.lastSpeechAt = Date.now();
+      activity('sound')();
+    };
     rec.onspeechend = activity('quiet');
     rec.onsoundend = activity('quiet');
 
     rec.onresult = (event) => {
       const now = Date.now();
+      this.lastEventAt = now;
+      this.lastResultAt = now;
       for (let i = event.resultIndex; i < event.results.length; i++) {
-        // Si este bloque de habla ya ejecutó un comando en interino, IGNORAR sus actualizaciones posteriores y final!
-        if (this.handledResultIndices.has(i)) continue;
-
         const res = event.results[i];
         const isFinal = Boolean(res.isFinal);
         const topConfidence = Number(res[0]?.confidence || 0);
@@ -443,10 +526,23 @@ export class LaysVoiceAssistant {
             candidates.push(t);
           }
         }
-        const primary = candidates[0] || '';
+        // Si con este resultado ya se ejecutó un comando, solo cuenta lo que se dijo DESPUÉS
+        // (Safari sigue alargando el mismo resultado: "lays top batalla … lays top donadores")
+        const consumed = this.handledText.get(i) || '';
+        const fullTop = normalizeSpeech(candidates[0] || '');
+        const fresh = consumed
+          ? candidates
+              .map((t) => {
+                const n = normalizeSpeech(t);
+                return n.startsWith(consumed) ? n.slice(consumed.length).trim() : n;
+              })
+              .filter(Boolean)
+          : candidates;
+        if (consumed && fullTop === consumed) continue;
+        const primary = fresh[0] || '';
         if (!primary) continue;
 
-        const combinedCandidates = [...candidates];
+        const combinedCandidates = [...fresh];
         if (this.lastChunkText && now - this.lastChunkAt < 3200) {
           combinedCandidates.push(`${this.lastChunkText} ${primary}`);
         }
@@ -455,7 +551,7 @@ export class LaysVoiceAssistant {
         for (const text of combinedCandidates) {
           if (this.processTranscript(text, isFinal)) {
             matchedSomething = true;
-            this.handledResultIndices.add(i);
+            this.handledText.set(i, fullTop);
             this.lastChunkText = '';
             break;
           }
@@ -619,7 +715,7 @@ export class LaysVoiceAssistant {
     if (wake.matched) {
       commandPart = wake.rest;
       if (!commandPart) {
-        if (wake.strength === 'strong' && isFinal) {
+        if (wake.strength === 'strong' && (isFinal || !isArmed)) {
           this.armWindow(6500);
         }
         return false;
@@ -632,7 +728,7 @@ export class LaysVoiceAssistant {
 
     const intent = this.parseIntent(commandPart);
     if (!intent) {
-      if (wake.matched && wake.strength === 'strong' && isFinal) {
+      if (wake.matched && wake.strength === 'strong' && (isFinal || !isArmed)) {
         this.armWindow(5500);
       }
       return false;
@@ -665,6 +761,8 @@ export class LaysVoiceAssistant {
     if (this.onCommand) {
       this.onCommand({ ...intent, rawText });
     }
+    if (this.onDiag) this.onDiag(`comando: ${intent.label} ← "${String(rawText).slice(0, 60)}"`);
+    if (this.env.isIOS) this.recycle('después de un comando', 1800);
     return true;
   }
 }

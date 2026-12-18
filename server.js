@@ -16,6 +16,7 @@ import {
   SAMPLE_MVP_IDS
 } from './lib/storage.js';
 import { TikTokFanClubDetector } from './lib/tiktokDetector.js';
+import { LiveHistory, isValidTimeZone } from './lib/liveHistory.js';
 import {
   sanitizeHandle,
   lookupTikTokProfile,
@@ -97,6 +98,74 @@ if (process.env.EULER_API_KEY && !appState.config.eulerApiKey) {
 
 const recentLogs = [];
 const detector = new TikTokFanClubDetector({ debug: DEBUG_EVENTS });
+
+// =========================================================================
+// HISTORIAL DE CADA LIVE: tops completos (de todo el LIVE) + lo que pasó, guardado en la cuenta
+// =========================================================================
+const liveHistory = new LiveHistory(() => appState, () => appState.config.timeZone);
+let historyDirty = false;
+let historyOwnedId = ''; // LIVE que este servidor ya tiene en sus contadores (para no sumarlo dos veces)
+
+function historyAccount() {
+  return sanitizeHandle(detector.currentUsername || appState.config.tiktokUsername || '').toLowerCase();
+}
+
+/** Al conectar con el LIVE: continuar el mismo LIVE (reconexión o reinicio de Render) o empezar uno nuevo. */
+function onLiveConnectedForHistory() {
+  const account = historyAccount();
+  if (!account) return;
+  const now = Date.now();
+  const latest = liveHistory.latestFor(account);
+  if (latest && liveHistory.isOpen(latest, now)) {
+    if (historyOwnedId !== latest.id) {
+      // El servidor arrancó de cero (p. ej. Render reinició): recuperar los tops que ya llevaba este LIVE
+      detector.seedLiveStats(latest);
+      historyOwnedId = latest.id;
+      console.log(`[Historial] Continuando el LIVE de @${account} del ${latest.date} (tops recuperados)`);
+    }
+  } else {
+    // Pasaron más de 3 h desde el último LIVE: empieza uno nuevo con los tops en cero
+    if (historyOwnedId) detector.resetLiveStats();
+    const { record } = liveHistory.ensureSession(account, now);
+    historyOwnedId = record.id;
+    console.log(`[Historial] Nuevo LIVE de @${account} (${record.date})`);
+  }
+  historyDirty = true;
+}
+
+/** LIVE en curso que este servidor está contando (o null si no hay ninguno). */
+function currentHistoryRecord() {
+  const latest = liveHistory.latestFor(historyAccount());
+  return latest && latest.id === historyOwnedId && liveHistory.isOpen(latest) ? latest : null;
+}
+
+function addHistoryEvent(type, data) {
+  try {
+    if (String(data?.userId || '').startsWith('test-')) return; // pruebas del Studio: no van al historial
+    const record = currentHistoryRecord();
+    if (!record) return;
+    const { userId, ...rest } = data || {};
+    liveHistory.addEvent(record, type, rest);
+    historyDirty = true;
+  } catch (err) {
+    console.warn('[Historial] No se pudo anotar el evento:', err?.message || err);
+  }
+}
+
+/** Cada 45 s (y al ocurrir algo importante) se copian los tops completos al historial y se guarda. */
+function flushHistory() {
+  if (!historyDirty) return;
+  historyDirty = false;
+  const record = currentHistoryRecord();
+  if (!record) return;
+  const full = detector.getFullStats(100);
+  const hasData = full.totals.totalLikes || full.totals.totalCoins || full.totals.totalMessages || record.events.length;
+  if (!hasData) return;
+  liveHistory.snapshotStats(record, full);
+  persistAndSync();
+  io.emit('history:changed', { id: record.id });
+}
+setInterval(flushHistory, 45000).unref?.();
 
 function pushLog(entry) {
   recentLogs.unshift(entry);
@@ -289,6 +358,7 @@ async function applyLiveMvpUpsert(fan, cleanHandle) {
     appState.mvps[existingIdx] = { ...appState.mvps[existingIdx], ...entry };
   } else {
     appState.mvps.unshift(entry);
+    addHistoryEvent('mvp', { nickname: entry.nickname, username: entry.username, level: entry.level });
   }
 
   appState.mvps.sort((a, b) => b.level - a.level);
@@ -299,6 +369,7 @@ async function applyLiveMvpUpsert(fan, cleanHandle) {
 
 detector.on('status', (status) => {
   io.emit('tiktok:status', status);
+  if (status?.status === 'connected') onLiveConnectedForHistory();
 });
 
 detector.on('log', (entry) => {
@@ -310,6 +381,7 @@ detector.on('highLevelFan', (fan) => {
 });
 
 detector.on('levelUp', async (event) => {
+  if (!event.isTest) addHistoryEvent('levelup', { userId: event.userId, nickname: event.nickname, username: event.username, level: event.level });
   // Asegurar foto CORS-safe también en alertas en tiempo real
   const cleanHandle = sanitizeHandle(event.username || '');
   let safeAvatar = event.avatarUrl || '';
@@ -494,11 +566,21 @@ async function emitLiveRankingSequence(category, { count = 3, simulate = false, 
   };
 
   io.emit('showcase:sequence', payload);
+  if (!simulate) {
+    addHistoryEvent('show', { category, source, names: items.slice().reverse().map((it) => it.nickname || it.username) });
+  }
   return { ok: true, payload };
 }
 
 detector.on('liveStats', (stats) => {
   io.emit('live:stats', stats);
+  historyDirty = true;
+});
+
+// Se va a leer OTRA cuenta: guardar antes lo que llevaba el LIVE anterior
+detector.on('liveStatsWillReset', () => {
+  historyDirty = true;
+  flushHistory();
 });
 
 // Límite de espera por foto al armar el Top 3: si una foto tarda, se muestra igual con la foto por proxy
@@ -524,6 +606,14 @@ detector.on('battleFinished', async (battlePayload) => {
     if (appState.config.autoBattleTop3 === false) {
       detector.logDebug('[PK] Top 3 automático desactivado en el Studio: no se envía a la pantalla');
       return;
+    }
+    if (battlePayload?.top3?.length) {
+      addHistoryEvent('battle', {
+        hostScore: battlePayload.hostScore,
+        rivalScore: battlePayload.rivalScore,
+        top3: battlePayload.top3
+      });
+      flushHistory();
     }
     if (!battlePayload?.top3?.length) return;
     await emitBattleTop3(battlePayload);
@@ -558,6 +648,7 @@ async function emitBattleTop3(battlePayload) {
 }
 
 detector.on('subscriberAlert', async (subEvent) => {
+  addHistoryEvent('sub', { userId: subEvent.userId, kind: subEvent.kind, nickname: subEvent.nickname, username: subEvent.username });
   if (!appState.config.enableSubscriberAlerts) return;
   const safeAvatar = await resolveSafeLiveAvatar(subEvent);
   const isSuper = subEvent.kind === 'superfan';
@@ -579,6 +670,22 @@ detector.on('subscriberAlert', async (subEvent) => {
 // =========================================================================
 app.get('/health', (_req, res) => {
   res.json({ ok: true, status: 'healthy', buildId: versionInfo.buildId });
+});
+
+// Historial de LIVES (pestaña 📅 Historial del Studio)
+app.get('/api/history', (_req, res) => {
+  flushHistory();
+  res.json({ ok: true, account: historyAccount(), currentId: currentHistoryRecord()?.id || '', sessions: liveHistory.summaries() });
+});
+
+app.get('/api/history/:id', (req, res) => {
+  if (currentHistoryRecord()?.id === req.params.id) {
+    historyDirty = true;
+    flushHistory();
+  }
+  const record = liveHistory.get(req.params.id);
+  if (!record) return res.status(404).json({ ok: false, error: 'Ese LIVE no está en el historial.' });
+  res.json({ ok: true, record: { ...record, isOpen: liveHistory.isOpen(record) } });
 });
 
 app.get('/api/version', (_req, res) => {
@@ -622,6 +729,8 @@ app.get('/api/avatar/:handle', async (req, res) => {
   if (!handle) return res.status(404).end();
 
   let filePath = getCachedAvatarPath(handle);
+  // ?cache=1 (listas largas como el Historial): solo fotos ya guardadas, sin pedirle cientos de perfiles a TikTok
+  if (!filePath && req.query.cache === '1') return res.status(404).end();
   // Si no está en caché local (ej. tras restaurar desde Google Drive o reiniciar Render), la recupera sola de TikTok!
   if (!filePath) {
     await lookupTikTokProfile(handle);
@@ -1377,7 +1486,16 @@ app.get('/api/live/stats', (_req, res) => {
 });
 
 app.post('/api/live/reset', (_req, res) => {
+  // Lo que llevaba el LIVE se queda en el Historial; desde ahora se cuenta como un LIVE nuevo
+  historyDirty = true;
+  flushHistory();
+  const open = liveHistory.latestFor(historyAccount());
+  if (open && liveHistory.isOpen(open)) open.closed = true;
   detector.resetLiveStats();
+  historyOwnedId = '';
+  if (detector.status === 'connected') onLiveConnectedForHistory();
+  persistAndSync();
+  io.emit('history:changed', { id: '' });
   res.json({ ok: true, liveStats: detector.getLiveStats() });
 });
 
@@ -1524,6 +1642,27 @@ app.get('/control', (_req, res) => {
 });
 
 io.on('connection', async (socket) => {
+  // Diagnóstico de la voz "Lays" de cada pantalla (aparece en Render › Logs como [Voz]); máximo 40 líneas por minuto
+  let voiceDiagWindowAt = Date.now();
+  let voiceDiagCount = 0;
+  socket.on('client:timezone', (tz) => {
+    if (!appState.config.timeZone && isValidTimeZone(tz)) {
+      appState.config.timeZone = tz;
+      persistAndSync();
+    }
+  });
+
+  socket.on('voice:diag', (d) => {
+    const now = Date.now();
+    if (now - voiceDiagWindowAt > 60000) {
+      voiceDiagWindowAt = now;
+      voiceDiagCount = 0;
+    }
+    if (++voiceDiagCount > 40) return;
+    const clean = (v, max) => String(v || '').replace(/[\r\n\t]+/g, ' ').slice(0, max);
+    console.log(`[Voz] ${clean(d?.device, 24)} ${clean(d?.kind, 16)}: ${clean(d?.text, 140)}`);
+  });
+
   const host = socket.handshake.headers.host || `localhost:${PORT}`;
   const proto = String(socket.handshake.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
   const baseUrl = `${proto}://${host}`;

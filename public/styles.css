@@ -831,7 +831,7 @@ body.mirror-plates #three-canvas { transform: scaleX(-1); }
 .mvp-avatar-thumb.has-own-photo { box-shadow: 0 0 0 2px #38bdf8, 0 0 10px rgba(56, 189, 248, 0.55); }
 
 /* ===== Historial de LIVES (pestaña 📅 Historial) ===== */
-.studio-tabs { grid-template-columns: repeat(4, 1fr); }
+.studio-tabs { grid-template-columns: repeat(3, 1fr); }
 .hist-session-info { margin: 6px 0 2px; }
 .hist-filters { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
 .hist-chip {
@@ -867,3 +867,8 @@ body.mirror-plates #three-canvas { transform: scaleX(-1); }
 .sf-avatar { width: 34px; height: 34px; font-size: 13px; }
 .sf-add-btn { flex: 0 0 auto; }
 .sf-count { margin: 6px 0 4px; }
+
+/* ===== Cámara iPhone (pestaña 📷 Cámara) ===== */
+.box-camlink { background: linear-gradient(155deg, rgba(56, 189, 248, 0.12), rgba(139, 92, 246, 0.10)); }
+.camlink-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.camlink-steps strong { color: #fff; }

@@ -2882,3 +2882,20 @@ socket.on('superfans:update', (list) => {
   superFans = Array.isArray(list) ? list : [];
   renderSuperFans();
 });
+
+// ===== Cámara iPhone para TikTok LIVE Studio (ventana /camara en la PC, página /celular en el teléfono) =====
+$('btn-camlink-open')?.addEventListener('click', () => {
+  const win = window.open('/camara', 'camlink-capture', 'popup=yes,width=540,height=960,left=60,top=40');
+  const msg = $('camlink-msg');
+  if (msg) msg.textContent = win ? '✅ Ventana abierta: escanea el código con el iPhone.' : '⚠ El navegador bloqueó la ventana. Abre ' + location.host + '/camara';
+});
+$('btn-camlink-copy')?.addEventListener('click', async () => {
+  const url = location.origin + '/celular';
+  const msg = $('camlink-msg');
+  try {
+    await navigator.clipboard.writeText(url);
+    if (msg) msg.textContent = '📋 Copiado: ' + url;
+  } catch {
+    if (msg) msg.textContent = 'Enlace del celular: ' + url;
+  }
+});

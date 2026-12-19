@@ -44,6 +44,7 @@ import {
   PinAttemptLimiter
 } from './lib/studioPin.js';
 import { DailyBackups, FICHA_ID_RE, RESTORE_PARTS, pickBackupParts } from './lib/dailyBackups.js';
+import { attachCameraLink, parseIceServers } from './lib/cameraLink.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -2067,6 +2068,20 @@ app.post('/api/live/trigger', async (req, res) => {
 app.get('/control', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.join(__dirname, 'public', 'control.html'));
+});
+
+// Cámara iPhone: /camara es la ventana de la PC (la captura TikTok LIVE Studio) y /celular la abre el teléfono.
+// El video va directo entre los dos por WebRTC; el servidor solo los presenta (ver lib/cameraLink.js).
+for (const [route, file] of [['/camara', 'camara.html'], ['/celular', 'celular.html']]) {
+  app.get(route, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.sendFile(path.join(__dirname, 'public', file));
+  });
+}
+attachCameraLink(io, {
+  iceServers: parseIceServers(process.env.CAMERA_ICE_SERVERS),
+  baseUrl: process.env.PUBLIC_BASE_URL || ''
 });
 
 io.on('connection', async (socket) => {

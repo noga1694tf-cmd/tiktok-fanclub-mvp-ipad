@@ -45,6 +45,7 @@ import {
 } from './lib/studioPin.js';
 import { DailyBackups, FICHA_ID_RE, RESTORE_PARTS, pickBackupParts } from './lib/dailyBackups.js';
 import { attachCameraLink, parseIceServers } from './lib/cameraLink.js';
+import { startKeepAwake } from './lib/keepAwake.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -2084,7 +2085,14 @@ attachCameraLink(io, {
   baseUrl: process.env.PUBLIC_BASE_URL || ''
 });
 
+// Con el servidor siempre despierto, de madrugada no hay ninguna pantalla abierta: ahí se le pregunta a TikTok
+// cada 90 s en vez de cada 25 s (menos consultas y menos uso del límite gratis de EulerStream). Apenas se abre
+// una pantalla vuelve al ritmo normal.
+const IDLE_LIVE_RETRY_MS = 90 * 1000;
+detector.retryDelay = () => (io.of('/').sockets.size > 0 ? detector.retryIntervalMs : IDLE_LIVE_RETRY_MS);
+
 io.on('connection', async (socket) => {
+  detector.nudgeRetry();
   if (isStudioAuthed(socket.handshake.headers)) socket.join('studio');
   // Diagnóstico de la voz "Lays" de cada pantalla (aparece en Render › Logs como [Voz]); máximo 40 líneas por minuto
   let voiceDiagWindowAt = Date.now();
@@ -2180,6 +2188,7 @@ io.on('connection', async (socket) => {
 });
 
 server.listen(PORT, '0.0.0.0', async () => {
+  startKeepAwake();
   // Si el servidor arrancó limpio (ej. tras dormir Render Free) y hay base de datos conectada, restaurar la cuenta guardada!
   try {
     if (!googleSync.isLinked() && googleSync.isDbConfigured()) {

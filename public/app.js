@@ -2154,7 +2154,9 @@ function sendVoiceDiag(kind, text) {
   try {
     const env = laysVoice?.env || {};
     const device = env.isIOS ? (env.isIOSHomeScreen ? 'iPad-icono' : env.isOtherIOSBrowser ? 'iPad-otro-navegador' : 'iPad-Safari') : 'PC';
-    socket.emit('voice:diag', { kind, device, text: String(text || '').slice(0, 140) });
+    // Safari junta todo en una frase larga: el comando está al FINAL, así que se anota la última parte
+    const full = String(text || '');
+    socket.emit('voice:diag', { kind, device, text: full.length > 140 ? `…${full.slice(-139)}` : full });
   } catch { /* noop */ }
 }
 if (laysVoice) laysVoice.onDiag = (text) => sendVoiceDiag('evento', text);

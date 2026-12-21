@@ -2085,11 +2085,12 @@ attachCameraLink(io, {
   baseUrl: process.env.PUBLIC_BASE_URL || ''
 });
 
-// Con el servidor siempre despierto, de madrugada no hay ninguna pantalla abierta: ahí se le pregunta a TikTok
-// cada 90 s en vez de cada 25 s (menos consultas y menos uso del límite gratis de EulerStream). Apenas se abre
-// una pantalla vuelve al ritmo normal.
-const IDLE_LIVE_RETRY_MS = 90 * 1000;
-detector.retryDelay = () => (io.of('/').sockets.size > 0 ? detector.retryIntervalMs : IDLE_LIVE_RETRY_MS);
+// Mientras se espera a que empiece un LIVE (el servidor está despierto todo el día): con alguna pantalla abierta
+// se revisa cada 45 s; sin ninguna, cada 5 min. Al abrir una pantalla se revisa enseguida (nudgeRetry). Los primeros
+// 10 min tras un corte o tras tocar Conectar se reintenta cada 25 s (ver tiktokDetector).
+const WAITING_LIVE_RETRY_MS = 45 * 1000;
+const IDLE_LIVE_RETRY_MS = 5 * 60 * 1000;
+detector.retryDelay = () => (io.of('/').sockets.size > 0 ? WAITING_LIVE_RETRY_MS : IDLE_LIVE_RETRY_MS);
 
 io.on('connection', async (socket) => {
   detector.nudgeRetry();

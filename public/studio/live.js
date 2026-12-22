@@ -167,9 +167,18 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
     }
   }
 
+  // Solo el cartel del puesto, para quien sale con su emblema clásico. Se quita con hide() cuando el emblema está listo
+  function playCard(person) {
+    const top = topInfo(person);
+    if (!top) return null;
+    showCard(top);
+    return new Promise((r) => setTimeout(r, CARD_MS));
+  }
+
   // Va bajando lo del siguiente puesto mientras se ve el actual, para que entre sin espera
   async function preloadScene(id, person) {
     try {
+      if (!sceneMod) sceneMod = await import('../scenes/index.js');
       const st = scenes, def = await sceneMod.loadScene(id);
       if (st && st === scenes) await st.preload(def, person);
     } catch { /* se vuelve a intentar al mostrarla */ }
@@ -189,7 +198,7 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
   }
 
   return {
-    showPlate, playScene, preloadScene, hide,
+    showPlate, playScene, playCard, preloadScene, hide,
     get mode() { return mode; },
     get plateId() { return mode === 'plate' ? lastId : ''; },
     // Cambió la lista, una foto o los diseños elegidos: lo que estaba preparado ya no sirve

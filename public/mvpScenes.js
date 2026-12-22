@@ -273,7 +273,7 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
   const topNote = el('p', 'small-note');
   topNote.setAttribute('role', 'status');
   const lendRow = el('label', 'toggle-line'), lendIn = el('input', '', { type: 'checkbox' });
-  lendRow.append(lendIn, 'Prestarle uno a quien no tenga ascenso propio');
+  lendRow.append(lendIn, 'Dar uno al azar a quien no tenga Ascenso propio');
   lendIn.addEventListener('change', () => save({ topSceneLend: lendIn.checked }));
   const tryBtn = el('button', 'btn btn-ghost btn-sm', { type: 'button', textContent: '▶ Probar un Top 3 de ejemplo en la pantalla' });
   tryBtn.addEventListener('click', () => tryTop?.());
@@ -322,7 +322,7 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
     lendRow.hidden = style !== 'scenes';
     topNote.textContent = style === 'podium' ? 'Salen los tres juntos en el podio 3D de oro, plata y bronce.'
       : style === 'sequence' ? 'Sale la placa de cada puesto, una por una: 3, 2 y 1.'
-        : `Sale el Ascenso de cada puesto (3, 2 y 1) con su emblema y sus puntos. ${lend ? 'Quien no tenga uno propio recibe uno prestado, sin repetir.' : 'Quien no tenga uno propio sale con su placa.'} Los tres duran unos 37 segundos.`;
+        : `Sale el Ascenso de cada puesto (3, 2 y 1) con su medalla y sus puntos. ${lend ? 'A quien no tenga uno propio le toca uno al azar, sin repetir en el mismo top.' : 'Quien no tenga uno propio sale con su emblema clásico, también con su TOP y sus puntos.'} Los tres duran unos 37 segundos.`;
     state.textContent = !u ? 'Escribe su @usuario y luego toca «Asignar» en la animación que quieras.' : mine ? `${shown()} tiene «${mine}». Toca otra para cambiarla, o la misma para quitarla.` : `${shown()} usa la animación normal. Toca «Asignar» en la que quieras darle.`;
     const known = new Map((getMvps() || []).map((m) => [personKey(m), m.nickname || m.username]));
     const entries = Object.entries(map()).filter(([, id]) => nameOf(SCENES, id));

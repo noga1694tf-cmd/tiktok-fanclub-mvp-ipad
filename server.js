@@ -1107,6 +1107,18 @@ app.post('/api/mvps/:id/show', (req, res) => {
   res.json({ ok: true, nickname: m.nickname });
 });
 
+// Mostrar AHORA el Ascenso Legendario de un MVP en todas las pantallas (pestaña «MVP» de la pantalla)
+app.post('/api/mvps/:id/ascenso', (req, res) => {
+  const m = appState.mvps.find((x) => x.id === req.params.id);
+  if (!m) return res.status(404).json({ ok: false, error: 'Ese MVP ya no está en la lista.' });
+  if (appState.config.isPoweredOn === false) {
+    return res.status(409).json({ ok: false, error: 'La pantalla está apagada. Enciéndela primero.' });
+  }
+  const scene = String(req.body?.scene || '');
+  io.emit('showcase:show-ascenso', { id: m.id, sceneId: SCENE_IDS.includes(scene) ? scene : '' });
+  res.json({ ok: true, nickname: m.nickname });
+});
+
 // Historial de LIVES (pestaña 📅 Historial del Studio)
 app.get('/api/history', (_req, res) => {
   syncHistorySnapshot();

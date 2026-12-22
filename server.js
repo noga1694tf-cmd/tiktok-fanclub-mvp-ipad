@@ -46,6 +46,8 @@ import {
 import { DailyBackups, FICHA_ID_RE, RESTORE_PARTS, pickBackupParts } from './lib/dailyBackups.js';
 import { attachCameraLink, parseIceServers } from './lib/cameraLink.js';
 import { startKeepAwake } from './lib/keepAwake.js';
+import { PLATE_IDS } from './public/studio/catalog.js';
+import { SCENES } from './public/scenes/catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -1309,6 +1311,19 @@ const PRESET_KEYS = [
   'motionSpeed'
 ];
 const VALID_FONTS = new Set(['Cinzel', 'Orbitron', 'BebasNeue', 'Montserrat', 'PlayfairDisplay', 'Bebas Neue', 'Playfair Display', 'Syne']);
+const SCENE_IDS = SCENES.map((x) => x.id);
+const MAX_PERSONAL_DESIGNS = 300;
+
+function setPersonalDesign(key, entry, allowed) {
+  const user = String(entry?.user || '').trim().replace(/^@/, '').toLowerCase();
+  if (!/^[a-z0-9._-]{1,64}$/.test(user) || user === '__proto__') return;
+  const map = { ...(appState.config[key] || {}) };
+  delete map[user];
+  if (allowed.includes(entry.design)) map[user] = entry.design;
+  const names = Object.keys(map);
+  for (const old of names.slice(0, Math.max(0, names.length - MAX_PERSONAL_DESIGNS))) delete map[old];
+  appState.config[key] = map;
+}
 const VALID_FINISHES = new Set(['auto', 'gold', 'chrome', 'holo', 'neon', 'custom']);
 
 app.post('/api/config', (req, res) => {
@@ -1403,6 +1418,16 @@ app.post('/api/config', (req, res) => {
   if (typeof body.mvpSlideDurationMs === 'number' && body.mvpSlideDurationMs >= 3000 && body.mvpSlideDurationMs <= 30000) {
     appState.config.mvpSlideDurationMs = Math.round(body.mvpSlideDurationMs);
   }
+  if (body.mvpShowcaseStyle === 'plaques' || body.mvpShowcaseStyle === 'studio') {
+    appState.config.mvpShowcaseStyle = body.mvpShowcaseStyle;
+  }
+  if (Array.isArray(body.mvpPlateIds)) {
+    appState.config.mvpPlateIds = [...new Set(body.mvpPlateIds.filter((x) => PLATE_IDS.includes(x)))];
+  }
+  // Diseño propio de una persona: { user, design } (design vacío = quitarlo). Se guarda de una en una para que dos
+  // pantallas abiertas a la vez no se borren los cambios entre ellas.
+  if (body.setMvpPlate) setPersonalDesign('mvpPlates', body.setMvpPlate, PLATE_IDS);
+  if (body.setLevelScene) setPersonalDesign('levelScenes', body.setLevelScene, SCENE_IDS);
   if (typeof body.motionSpeed === 'number' && body.motionSpeed >= 0.5 && body.motionSpeed <= 1.8) {
     appState.config.motionSpeed = Number(body.motionSpeed.toFixed(2));
   }
@@ -1454,6 +1479,7 @@ app.post('/api/config', (req, res) => {
     'showHoloFoil',
     'cleanCameraMode',
     'mirrorPlates',
+    'mvpPlateSound',
     'soundEnabled',
     'autoReloadOnUpdate',
     'capsulePartAnim',

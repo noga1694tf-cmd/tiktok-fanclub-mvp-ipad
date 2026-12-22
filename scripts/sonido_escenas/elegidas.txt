@@ -1,0 +1,10 @@
+fenix=mus/fenix_ace_106.flac
+leon=mus/leon_ace_107.flac
+dragon=mus/dragon_ace_105.flac
+mariposa=mus/mariposa_ace_102.flac
+hielo=mus/hielo_ace_106.flac
+ronin=mus/ronin_ace_101.flac
+oceano=mus/oceano_ace_205.flac
+libro=mus/libro_ace_102.flac
+moneda=mus/moneda_ace_104.flac
+estrellas=mus/estrellas_ace_104.flac

@@ -2,6 +2,10 @@ import { FanClubSound } from './animations.js';
 import { BlenderPlaqueEngine } from './plaque3d.js';
 import { LaysVoiceAssistant } from './voiceAssistant.js';
 import { TechnoRavePlayer } from './raveAudio.js';
+import { initPlates, initLevelScenes } from './mvpScenes.js';
+import { createLiveStage } from './studio/live.js';
+import { personKey } from './studio/handles.js';
+import { unlockSceneAudio } from './scenes/audio.js';
 
 const socket = io();
 window.StudioPin?.attachSocket(socket); // PIN del Studio: rehace la conexión al ponerlo
@@ -130,6 +134,12 @@ const BATTLE_TOP3_PLATE_MS = { 3: 5500, 2: 6500, 1: 8000 };
 let interruptTimer = null;
 let wakeLock = null;
 let localUnlocked = false;
+
+// Galerías del Studio: Placas MVP y Ascensos Legendarios (se crean más abajo, cuando la página está lista)
+const galleries = [];
+const galleryOpen = () => galleries.some((g) => g.isOpen);
+const closeGalleries = () => galleries.forEach((g) => g.close());
+const refreshGalleries = () => galleries.forEach((g) => g.refresh());
 
 async function applyCleanUpdate(nextBuildId = '') {
   try {
@@ -300,7 +310,50 @@ function updateStageBanners(person, mode) {
   badge.hidden = !config.showTierLabel;
 }
 
+// Placas de Estudio en el mostrador (en Modo Tecno manda el escenario 3D, que es el que late con la música)
+const studioPlatesOn = () => config.mvpShowcaseStyle === 'studio' && !config.technoMode;
+const STUDIO_WATCHDOG_MS = 60000; // si una placa nunca avisa que terminó, se pasa a la siguiente
+const LEVEL_SCENE_SECONDS = 12;
+
+const liveStage = createLiveStage({
+  getConfig: () => config,
+  isSoundOn: () => Boolean(config.soundEnabled),
+  onPlateDone: () => { if (!isInterrupting && config.isPoweredOn && config.showMvpDefault && mvps.length) showMvpAt(mvpIndex + 1, true); },
+  onPrepareNext: () => (mvps.length ? mvps[(mvpIndex + 1) % mvps.length] : null)
+});
+// El iPad solo permite sonido después de un toque
+document.addEventListener('pointerdown', unlockSceneAudio, { passive: true });
+
+function showClassicStage() {
+  liveStage.hide();
+  if (engine.paused && !galleryOpen()) { engine.paused = false; engine.resize(); }
+}
+
+async function showStudioPlate(idx) {
+  const person = mvps[idx];
+  mvpIndex = idx;
+  currentPerson = person;
+  currentMode = 'mvp';
+  updateStageBanners(person, 'mvp');
+  renderMvpDots();
+  scheduleNextMvp();
+  const ok = await liveStage.showPlate(person);
+  if (ok === null) return true; // otra cosa tomó la pantalla mientras cargaba
+  if (!ok) return false;
+  engine.paused = true;
+  $('stage-overlay').style.opacity = '0';
+  return true;
+}
+
+let studioShown = false; // tipo de placa que se mostró por última vez
 async function showMvpAt(idx, animateSwap = true) {
+  studioShown = studioPlatesOn();
+  if (config.isPoweredOn && config.showMvpDefault && mvps.length > 0 && studioPlatesOn()) {
+    if (await showStudioPlate(((idx % mvps.length) + mvps.length) % mvps.length)) return;
+    animateSwap = false; // no se pudo cargar: se muestra la placa clásica de ese MVP
+    scheduleNextMvp(true);
+  }
+  showClassicStage();
   if (!config.showMvpDefault || mvps.length === 0) {
     engine.plaquePivot.visible = false;
     $('stage-overlay').style.opacity = '0';
@@ -343,16 +396,16 @@ function stopMvpCarousel() {
   if (mvpTimer) { clearTimeout(mvpTimer); mvpTimer = null; }
 }
 
-function scheduleNextMvp() {
+function scheduleNextMvp(classic = !studioPlatesOn()) {
   stopMvpCarousel();
-  if (isInterrupting || !config.isPoweredOn || !config.showMvpDefault || mvps.length <= 1) return;
+  if (isInterrupting || !config.isPoweredOn || !config.showMvpDefault || (classic && mvps.length <= 1 && !studioPlatesOn())) return;
   mvpTimer = setTimeout(() => {
     mvpTimer = null;
     if (!isInterrupting && config.isPoweredOn) {
       showMvpAt(mvpIndex + 1, true);
-      scheduleNextMvp();
+      if (!studioPlatesOn()) scheduleNextMvp();
     }
-  }, config.mvpSlideDurationMs || 6500);
+  }, classic ? config.mvpSlideDurationMs || 6500 : STUDIO_WATCHDOG_MS); // cada Placa de Estudio avisa sola cuando termina
 }
 
 function resumeMvpShowcase() {
@@ -362,6 +415,7 @@ function resumeMvpShowcase() {
     showMvpAt(mvpIndex, true);
     scheduleNextMvp();
   } else {
+    showClassicStage();
     engine.plaquePivot.visible = false;
   }
 }
@@ -421,6 +475,7 @@ async function playNextLevelUp() {
     return;
   }
 
+  closeGalleries(); // lo que pasa en el LIVE manda sobre la muestra de diseños
   stopMvpCarousel();
   engine.hideRoyalPodium();
   isInterrupting = true;
@@ -438,6 +493,24 @@ async function playNextLevelUp() {
   // Si la carga falla o se cuelga (memoria del iPad, red), la pantalla nunca se queda congelada.
   if (interruptTimer) clearTimeout(interruptTimer);
   interruptTimer = setTimeout(() => playNextLevelUp(), displayMs + SHOWCASE_LOAD_TIMEOUT_MS);
+
+  // Ascenso Legendario: si esta persona tiene su propia escena 3D, sale esa en vez de la animación normal
+  const sceneId = currentMode === 'levelup' && !config.technoMode && !String(event.source || '').startsWith('simulador:') ? (config.levelScenes || {})[personKey(event)] : '';
+  if (sceneId) {
+    clearTimeout(interruptTimer);
+    interruptTimer = setTimeout(() => playNextLevelUp(), LEVEL_SCENE_SECONDS * 1000 + SHOWCASE_LOAD_TIMEOUT_MS);
+    updateStageBanners(event, currentMode);
+    const ok = await Promise.race([liveStage.playScene(sceneId, event, { hold: LEVEL_SCENE_SECONDS }), new Promise((r) => setTimeout(() => r(false), SHOWCASE_LOAD_TIMEOUT_MS))]);
+    if (token !== showcasePlayToken) return;
+    if (ok) {
+      engine.paused = true;
+      $('stage-overlay').style.opacity = '0';
+      clearTimeout(interruptTimer);
+      interruptTimer = setTimeout(() => playNextLevelUp(), LEVEL_SCENE_SECONDS * 1000);
+      return;
+    }
+  }
+  showClassicStage();
 
   try {
     engine.plaquePivot.visible = true;
@@ -466,6 +539,8 @@ function enqueueLevelUp(event) {
 }
 
 async function playRoyalPodiumSequence(seqPayload) {
+  closeGalleries();
+  showClassicStage();
   stopMvpCarousel();
   engine.hideRoyalPodium();
   isInterrupting = true;
@@ -633,7 +708,7 @@ let refreshTimer = null;
 function scheduleRefresh3D() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    if (!currentPerson || engine.podiumMode || currentMode === 'podium') return;
+    if (!currentPerson || engine.podiumMode || currentMode === 'podium' || liveStage.mode) return;
     updateStageBanners(currentPerson, currentMode);
     engine.updatePlaque({ person: currentPerson, config, isLevelUp: currentMode === 'levelup' });
   }, 45);
@@ -792,6 +867,9 @@ function applyConfig(nextCfg) {
   const prevPower = config.isPoweredOn;
   const prevCollection = config.activeCollection;
   config = { ...config, ...nextCfg };
+  const studioChanged = studioShown !== studioPlatesOn(); // se compara con lo que hay en pantalla: el Studio cambia la configuración antes de que responda el servidor
+  if (!config.isPoweredOn) showClassicStage();
+  refreshGalleries();
 
   sound.enabled = Boolean(config.soundEnabled);
   engine.setSpeed(config.motionSpeed);
@@ -939,14 +1017,17 @@ function applyConfig(nextCfg) {
   applyTikTokStatus(lastTikTokStatus);
 
   if (!isInterrupting) {
-    if (config.isPoweredOn && (!prevPower || !prevMvpDefault || !currentPerson)) {
+    if (config.isPoweredOn && (!prevPower || !prevMvpDefault || !currentPerson || studioChanged)) {
       showMvpAt(mvpIndex, false);
       scheduleNextMvp();
     } else if (!config.showMvpDefault) {
       stopMvpCarousel();
+      showClassicStage();
       engine.plaquePivot.visible = false;
       $('stage-overlay').style.opacity = '0';
       renderMvpDots();
+    } else if (liveStage.mode === 'plate') {
+      liveStage.refresh();
     } else {
       scheduleRefresh3D();
       scheduleNextMvp();
@@ -1320,7 +1401,11 @@ socket.on('mvps:update', (nextMvps) => {
   const sameIdx = shownId ? mvps.findIndex((m) => m.id === shownId) : -1;
   if (sameIdx >= 0) {
     mvpIndex = sameIdx;
-    if (mvpVisualSignature(mvps[sameIdx]) !== mvpVisualSignature(currentPerson)) {
+    if (liveStage.mode === 'plate') {
+      // La placa animada termina tranquila; el cambio de foto o nivel se ve en la siguiente vuelta
+      liveStage.refresh();
+      renderMvpDots();
+    } else if (mvpVisualSignature(mvps[sameIdx]) !== mvpVisualSignature(currentPerson)) {
       showMvpAt(sameIdx, false);
     } else {
       renderMvpDots();
@@ -1493,6 +1578,18 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === tab));
   });
 });
+
+// Placas MVP (mostrador) y Ascensos Legendarios (subidas de nivel con escena propia)
+const galleryOptions = {
+  getMvps: () => mvps,
+  getConfig: () => config,
+  patchConfig,
+  isSoundOn: () => Boolean(config.soundEnabled),
+  onOpen: () => { localUnlocked = true; sound.unlock(); requestWakeLock(); engine.paused = true; liveStage.freeze(true); },
+  onClose: () => { liveStage.freeze(false); if (!liveStage.mode) { engine.paused = false; engine.resize(); } }
+};
+galleries.push(initPlates({ ...galleryOptions, panel: $('mvp-plates-panel') }), initLevelScenes({ ...galleryOptions, panel: $('level-scenes-panel') }));
+document.querySelectorAll('.tab-btn[data-tab="plates"], .tab-btn[data-tab="ascensos"]').forEach((b) => b.addEventListener('click', refreshGalleries));
 
 // Conexión LIVE
 $('btn-connect').addEventListener('click', async () => {

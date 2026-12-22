@@ -872,3 +872,57 @@ body.mirror-plates #three-canvas { transform: scaleX(-1); }
 .box-camlink { background: linear-gradient(155deg, rgba(56, 189, 248, 0.12), rgba(139, 92, 246, 0.10)); }
 .camlink-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .camlink-steps strong { color: #fff; }
+
+/* ✨ Placas MVP y 👑 Ascensos Legendarios: galerías y reproductor a pantalla completa (mvpScenes.js) */
+.tab-btn-new { border-color: rgba(255, 196, 84, 0.5); color: #ffe2a3; }
+.scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.scene-card { position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: #0b0d16; }
+.scene-card { display: flex; flex-direction: column; }
+.scene-card.picked { border-color: #7ee7c7; box-shadow: 0 0 0 1px #7ee7c7; }
+.scene-card-pic { position: relative; display: block; }
+.scene-card-play { display: block; width: 100%; padding: 0; border: 0; background: none; color: #fff; text-align: left; cursor: pointer; font: inherit; }
+.scene-card-play img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 4; object-fit: cover; background: #151826; }
+.scene-card-num { position: absolute; top: 8px; left: 8px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; display: grid; place-items: center; background: rgba(5, 6, 12, 0.78); font-size: 12px; font-weight: 800; }
+.scene-card-badge { position: absolute; top: 40px; left: 8px; padding: 3px 8px; border-radius: 999px; background: #ffd166; color: #2a1a00; font-size: 10.5px; font-weight: 800; }
+.scene-card-text { display: flex; flex-direction: column; gap: 3px; padding: 9px 10px 11px; }
+.scene-card-text strong { font-size: 13px; line-height: 1.2; }
+.scene-card-text span { font-size: 11.5px; line-height: 1.35; color: #b9bdd0; }
+.scene-pick { margin: auto 10px 10px; min-height: 44px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.06); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.scene-pick[aria-pressed="true"] { background: #0f6b55; border-color: #7ee7c7; }
+.scene-card-play:focus-visible, .scene-pick:focus-visible, .scene-btn:focus-visible, .seg-btn:focus-visible { outline: 3px solid #7dd3fc; outline-offset: -3px; }
+
+.scene-view { position: fixed; inset: 0; z-index: 66; background: #000; overflow: hidden; touch-action: manipulation; }
+.scene-view[hidden], .scene-status[hidden] { display: none; }
+.scene-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: opacity 0.25s ease; }
+body.mirror-plates .scene-canvas { transform: scaleX(-1); }
+.scene-view.loading .scene-canvas { opacity: 0; }
+.scene-status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(80vw, 420px); text-align: center; color: #fff; font-size: 16px; font-weight: 700; }
+.scene-status::before { content: ''; display: block; width: 38px; height: 38px; margin: 0 auto 14px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.2); border-top-color: #ffd166; animation: scene-spin 0.9s linear infinite; }
+.scene-status.error::before { display: none; }
+@keyframes scene-spin { to { transform: rotate(360deg); } }
+.scene-ui { position: absolute; left: 0; right: 0; display: flex; gap: 8px; align-items: center; padding: 12px 14px; transition: opacity 0.3s ease; }
+.scene-ui-top { top: env(safe-area-inset-top, 0); justify-content: space-between; }
+.scene-ui-bottom { bottom: env(safe-area-inset-bottom, 0); justify-content: center; flex-wrap: wrap; }
+.scene-view.ui-off .scene-ui { opacity: 0; pointer-events: none; }
+.scene-title { display: flex; flex-direction: column; padding: 7px 14px; border-radius: 12px; background: rgba(5, 6, 12, 0.72); color: #fff; }
+.scene-title small { font-size: 11px; color: #c4c8da; }
+.scene-title strong { font-size: 15px; }
+.scene-btn { min-height: 44px; padding: 0 15px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.24); background: rgba(5, 6, 12, 0.72); color: #fff; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.scene-btn-main { min-width: 124px; }
+@media (max-width: 480px) { .scene-ui-bottom { gap: 6px; flex-wrap: nowrap; padding-left: 8px; padding-right: 8px; } .scene-ui-bottom .scene-btn { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 12px; white-space: nowrap; } }
+.scene-btn-main[aria-pressed="true"] { background: #0f6b55; border-color: #7ee7c7; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 13px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--border); }
+.seg-btn { min-height: 44px; padding: 6px 8px; border: 0; border-radius: 10px; background: none; color: #c4c8da; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.seg-btn[aria-pressed="true"] { background: #ffd166; color: #2a1a00; }
+.toggle-line { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; cursor: pointer; }
+.toggle-line input { width: 20px; height: 20px; accent-color: var(--cyan); }
+.person-picker { display: flex; flex-direction: column; gap: 8px; }
+.assign-list { display: flex; flex-direction: column; gap: 8px; }
+.assign-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 11px; background: rgba(255, 255, 255, 0.05); }
+.assign-row .btn { min-height: 44px; }
+.assign-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.assign-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.assign-text span { font-size: 12px; color: #b9bdd0; }
+/* Placas de Estudio y Ascensos sobre el escenario del LIVE; los toques siguen llegando al escenario de siempre */
+.live-stage { position: fixed; inset: 0; z-index: 21; background: #000; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .scene-status::before { animation-duration: 3s; } .scene-ui, .scene-canvas { transition: none; } }

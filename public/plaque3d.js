@@ -3932,6 +3932,7 @@ export class BlenderPlaqueEngine {
 
   animate() {
     requestAnimationFrame(() => this.animate());
+    if (this.paused) { this.lastNow = performance.now(); return; } // una Escena MVP ocupa la pantalla
 
     const now = performance.now();
     const realDt = Math.min(1.5, Math.max(0.001, (now - this.lastNow) / 1000));

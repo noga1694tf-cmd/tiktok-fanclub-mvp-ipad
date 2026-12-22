@@ -9,7 +9,7 @@ export default {
   assets: { station: 'metro_bg.webp', car: ['vagon.webp', { repeat: true }], hand: 'mano_spray.webp' }, background: [0.01, 0.015, 0.02],
   post: { vig: 0.55, grain: 0.075, uniforms: () => ({ uDim: { value: 1 }, uCA: { value: 0 } }), frag: 'uniform float uDim,uCA;vec4 post(vec2 uv){vec2 d=(uv-.5)*uCA;vec4 c=vec4(texture2D(tMap,uv+d).r,texture2D(tMap,uv).g,texture2D(tMap,uv-d).b,1.);c.rgb*=uDim;c.rgb=mix(c.rgb,c.rgb*c.rgb*(3.-2.*c.rgb),.35);return c;}' },
   build(ctx) {
-    const { root, view, assets: A, fonts, person } = ctx, W = view.safeW, k = Math.min(1.1, W / 7.2);
+    const { root, view, assets: A, fonts, person } = ctx, top = person.top, W = view.safeW, k = Math.min(1.1, W / 7.2);
     const bg = backdrop(ctx, A.station, { z: -5, order: -50, mirror: true, margin: 1.14, frag: 'c.rgb*=1.15;' }); root.add(bg);
     const head = screen(ctx, { order: -40, blend: 'add', uniforms: { uL: { value: 0 } }, frag: 'vec2 q=(uv-vec2(1.02,.55))*vec2(uAsp,1.);float r=length(q);float ray=pow(max(0.,1.-r*.7),2.)*(.65+.35*vn(vec2(atan(q.y,q.x)*14.,uTime*2.)));c=vec4(vec3(1.,.93,.74)*ray*uL,1.);' }); root.add(head);
     // El tren: una sola textura que corre con desenfoque de movimiento real
@@ -48,9 +48,9 @@ export default {
     const tagC = canvas(900, 520), t = tagC.getContext('2d'); t.lineCap = t.lineJoin = 'round'; t.strokeStyle = '#f4f4ee'; t.lineWidth = 20;
     [[[90, 330], [60, 130], [190, 240], [280, 70], [370, 235], [510, 110], [470, 325]], [[80, 372], [290, 352], [490, 366]]].forEach((l) => { t.beginPath(); l.forEach((p, i) => (i ? t.lineTo(...p) : t.moveTo(...p))); t.stroke(); });
     const crown = cel({ map: tex(tagC, { mip: true }), w: 2.0 * k, h: 2.0 * k * (520 / 900), order: 24, uniforms: { uP: { value: 0 } }, frag: 'c.a*=step(uv.x+.06*vn(uv*30.),uP);' }); crown.position.set(0.42 * k, PY + R * 1.32, 0.05); crown.rotation.z = 0.06; piece.add(crown);
-    const lvl = new THREE.Group(), ln = label(String(person.level), { font: fonts.Knewave, size: 1.5 * k, maxW: 1.9 * k, track: -0.02, order: 26, paint: (c, p) => { p.stroke(INK, 0.34); p.stroke('#f3f3f0', 0.18); p.fill(RED); } }), lt = label('NIVEL', { font: fonts.Knewave, size: 0.52 * k, maxW: 1.5 * k, order: 26, paint: (c, p) => { p.stroke(INK, 0.36); p.fill('#f3f3f0'); } });
-    lt.position.y = 0.72 * k; lvl.add(ln, lt); lvl.position.set(Math.min(W / 2 - 1.2 * k, R * 1.36), PY - R * 0.4, 0.1); lvl.rotation.z = 0.12; piece.add(lvl);
-    const hdl = person.handle ? label(person.handle, { font: fonts.Knewave, upper: false, size: 0.46 * k, maxW: W * 0.62, order: 24, paint: (c, p) => { p.stroke('rgba(5,5,8,.85)', 0.22); p.fill('#f4f4ee'); } }) : null; if (hdl) { hdl.position.set(-0.1, NY - name.h / 2 - 0.62 * k, 0.05); hdl.rotation.z = 0.035; piece.add(hdl); }
+    const lvl = new THREE.Group(), ln = label(person.num, { font: fonts.Knewave, size: (top ? 1.8 : 1.5) * k, maxW: 1.9 * k, track: -0.02, order: 26, paint: (c, p) => { p.stroke(INK, 0.34); p.stroke('#f3f3f0', 0.18); p.fill(RED); } }), lt = label(person.word, { font: fonts.Knewave, size: 0.52 * k, maxW: 1.5 * k, order: 26, paint: (c, p) => { p.stroke(INK, 0.36); p.fill('#f3f3f0'); } });
+    lt.position.y = (top ? 0.86 : 0.72) * k; lvl.add(ln, lt); lvl.position.set(Math.min(W / 2 - 1.2 * k, R * 1.36), PY - R * 0.4, 0.1); lvl.rotation.z = 0.12; piece.add(lvl);
+    const hdl = top ? label(top.points, { font: fonts.Knewave, size: 0.92 * k, maxW: W * 0.86, order: 24, paint: (c, p) => { p.stroke(INK, 0.36); p.stroke('#f3f3f0', 0.17); p.fill(RED); } }) : person.handle ? label(person.handle, { font: fonts.Knewave, upper: false, size: 0.46 * k, maxW: W * 0.62, order: 24, paint: (c, p) => { p.stroke('rgba(5,5,8,.85)', 0.22); p.fill('#f4f4ee'); } }) : null; if (hdl) { hdl.position.set(-0.1, NY - name.h / 2 - (top ? 0.88 : 0.62) * k, 0.05); hdl.rotation.z = 0.035; piece.add(hdl); }
     // Mano y nube de spray
     const hs = 4.1 * k, hg = new THREE.PlaneGeometry(hs * 2.6, hs * 2.4), hu = hg.attributes.uv; for (let i = 0; i < 4; i++) hu.setXY(i, hu.getX(i) * 2.6, hu.getY(i) * 2.4 - 1.4);
     hg.translate(hs * (1.3 - 0.3), -hs * (0.2 - 0.2 + 1.0), 0);
@@ -77,7 +77,7 @@ export default {
         let hx = Math.sin(p1 * 9) * R * 0.75, hy = PY + R * (0.8 - 1.7 * p1); const mv = E.io(clamp01((t - NAME - 0.05) / 0.2)); hx = lerp(hx, lerp(-name.w * 0.48, name.w * 0.5, p2), mv); hy = lerp(hy, NY + Math.sin(t2 * 34) * name.h * 0.34, mv);
         const enter = seg(t, FACE - 0.22, FACE, E.out3); hand.visible = puff.visible = t > FACE - 0.22 && off < 1; hand.position.set(hx + (1 - enter) * 6 + off * 7, hy - (1 - enter) * 4 - off * 5, 0.5); hand.rotation.z = 0.12 * Math.sin(t2 * 21) - off * 0.5; puff.position.set(hx, hy, 0.4); puff.u.uAlpha.value = enter * (1 - off); puff.scale.setScalar(1 + 0.3 * rand(Math.floor(t * 24), 4));
         crown.u.uP.value = seg(on(t, 24), TAG - 0.12, TAG + 0.2, E.lin) * 1.1; const q = seg(t, TAG, TAG + 0.14, E.in2); lvl.visible = t > TAG; lvl.scale.setScalar(lerp(2.4, 1, q) * (1 - 0.1 * hit(t, TAG + 0.14, 13)));
-        if (hdl) hdl.u.uAlpha.value = seg(t, TAG + 0.25, TAG + 0.5);
+        if (hdl) hdl.u.uAlpha.value = seg(t, TAG + 0.25, TAG + 0.5); if (top) hdl.scale.setScalar(lerp(1.5, 1, seg(t, TAG + 0.25, TAG + 0.43, E.in2)));
         for (const s of sparks) s.b.u.uT.value = t - s.t0; steam.u.uS.value = 0.55 + 0.7 * hit(t, STOP, 0.9) + 0.5 * out;
         if (out > 0.86) ctx.fx.uCover.value.set(0.01, 0.01, 0.015, seg(out, 0.86, 1, E.lin));
       }

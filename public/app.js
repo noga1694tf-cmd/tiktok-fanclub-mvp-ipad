@@ -4,7 +4,8 @@ import { LaysVoiceAssistant } from './voiceAssistant.js';
 import { TechnoRavePlayer } from './raveAudio.js';
 import { initPlates, initLevelScenes } from './mvpScenes.js';
 import { initMvpTray } from './mvpTray.js';
-import { createLiveStage } from './studio/live.js';
+import { createLiveStage, plateRotation } from './studio/live.js';
+import { PLATE_IDS } from './studio/catalog.js';
 import { personKey } from './studio/handles.js';
 import { SCENES } from './scenes/catalog.js';
 import { topName } from './scenes/topInfo.js';
@@ -320,6 +321,7 @@ function updateStageBanners(person, mode) {
 const studioPlatesOn = () => config.mvpShowcaseStyle === 'studio' && !config.technoMode;
 const STUDIO_WATCHDOG_MS = 60000; // si una placa nunca avisa que terminó, se pasa a la siguiente
 const LEVEL_SCENE_SECONDS = 12;
+const SOLO_PLATE_SECONDS = 10; // placa pedida desde la pestaña «MVP»
 // En un Top 3 los puestos #3 y #2 pasan un poco antes para que el conjunto no se haga largo
 const TOP_EMBLEM_MS = 8000;
 const topSceneSeconds = (rank) => (Number(rank) === 1 ? LEVEL_SCENE_SECONDS : 10);
@@ -331,20 +333,32 @@ const ownScene = (person) => {
   const id = (config.levelScenes || {})[personKey(person)];
   return SCENES.some((s) => s.id === id) ? id : '';
 };
-// Quien tiene Ascenso sale siempre con el suyo. A quien no, le toca uno al azar que no se repita en ese top
-// (o sale con su emblema clásico, si en el Studio se apaga esa opción)
-let topSceneBag = [];
-function assignTopScenes(items) {
-  const ids = SCENES.map((s) => s.id), used = new Set(items.map(ownScene).filter(Boolean));
+// Placa de Estudio que la streamer le fijó a una persona ('' si le toca la que siga)
+const ownPlate = (person) => {
+  const id = (config.mvpPlates || {})[personKey(person)];
+  return PLATE_IDS.includes(id) ? id : '';
+};
+// Quien tiene Ascenso sale siempre con el suyo. A quien no, le toca una Placa de Estudio: la que tenga fijada, o una al azar
+// entre las que se turnan en el mostrador, sin repetir en ese top (o su emblema clásico, si en el Studio se apaga esa opción)
+let topPlateBag = [];
+const shuffled = (list) => {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+};
+function assignTopDesigns(items) {
+  const lend = config.topSceneLend !== false, pool = plateRotation(config), free = (it) => lend && !ownScene(it);
+  const used = new Set(items.filter(free).map(ownPlate).filter(Boolean));
   return items.map((it) => {
-    let sceneId = ownScene(it);
-    if (!sceneId && config.topSceneLend !== false) {
-      if (!topSceneBag.some((id) => !used.has(id))) topSceneBag = [...ids].sort(() => Math.random() - 0.5);
-      sceneId = topSceneBag.find((id) => !used.has(id)) || ids[0];
-      topSceneBag = topSceneBag.filter((id) => id !== sceneId);
-      used.add(sceneId);
+    let plateId = free(it) ? ownPlate(it) : '';
+    if (free(it) && !plateId) {
+      const fits = (id) => pool.includes(id) && !used.has(id);
+      if (!topPlateBag.some(fits)) topPlateBag = shuffled(pool);
+      plateId = topPlateBag.find(fits) || topPlateBag[0];
+      topPlateBag = topPlateBag.filter((id) => id !== plateId);
+      used.add(plateId);
     }
-    return { ...it, sceneId };
+    return { ...it, sceneId: ownScene(it), plateId };
   });
 }
 
@@ -528,17 +542,20 @@ async function playNextLevelUp() {
   if (interruptTimer) clearTimeout(interruptTimer);
   interruptTimer = setTimeout(() => playNextLevelUp(), displayMs + SHOWCASE_LOAD_TIMEOUT_MS);
 
-  // Ascenso Legendario: si esta persona tiene su propia escena 3D, sale esa en vez de la animación normal
+  // Ascenso Legendario: si esta persona tiene su propia escena 3D, sale esa en vez de la animación normal.
+  // En un top (o pedida desde la pestaña «MVP»), quien no tiene Ascenso sale con una Placa de Estudio
   const isTop = currentMode === 'ranking';
   const sceneId = isTop || event.isAscenso ? event.sceneId
     : currentMode === 'levelup' && !config.technoMode && !String(event.source || '').startsWith('simulador:') ? ownScene(event) : '';
-  if (sceneId) {
-    const seconds = isTop ? topSceneSeconds(event.rank) : LEVEL_SCENE_SECONDS;
+  const plateId = !sceneId && (isTop || event.isAscenso) ? event.plateId : '';
+  if (sceneId || plateId) {
+    const seconds = isTop ? topSceneSeconds(event.rank) : sceneId ? LEVEL_SCENE_SECONDS : SOLO_PLATE_SECONDS;
     clearTimeout(interruptTimer);
     interruptTimer = setTimeout(() => playNextLevelUp(), seconds * 1000 + SHOWCASE_LOAD_TIMEOUT_MS);
     updateStageBanners(event, currentMode);
     if (isTop) { engine.paused = true; $('stage-overlay').style.opacity = '0'; } // el cartel del puesto ya tapa la pantalla
-    const ok = await Promise.race([liveStage.playScene(sceneId, event, { hold: seconds }), new Promise((r) => setTimeout(() => r(false), SHOWCASE_LOAD_TIMEOUT_MS))]);
+    const shown = sceneId ? liveStage.playScene(sceneId, event, { hold: seconds }) : liveStage.playPlate(plateId, event, { hold: seconds });
+    const ok = await Promise.race([shown, new Promise((r) => setTimeout(() => r(false), SHOWCASE_LOAD_TIMEOUT_MS))]);
     if (token !== showcasePlayToken) return;
     if (ok) {
       engine.paused = true;
@@ -551,7 +568,7 @@ async function playNextLevelUp() {
   }
   showClassicStage();
   // En un top con Ascensos, quien sale con su emblema clásico se presenta con el mismo cartel
-  const card = event.withCard && !sceneId ? liveStage.playCard(event) : null;
+  const card = event.withCard && !sceneId && !plateId ? liveStage.playCard(event) : null;
 
   try {
     engine.plaquePivot.visible = true;
@@ -580,10 +597,14 @@ async function playNextLevelUp() {
   interruptTimer = setTimeout(() => playNextLevelUp(), displayMs);
 }
 
-// Mientras se ve un puesto del top se va bajando el Ascenso del siguiente
+// Mientras se ve un puesto del top se va bajando el Ascenso o la placa del siguiente
 function preloadNextTop(token) {
   const next = levelUpQueue[0];
-  if (next?.isRankingItem && next.sceneId) setTimeout(() => { if (token === showcasePlayToken) liveStage.preloadScene(next.sceneId, next); }, 2500);
+  if (!next?.isRankingItem || !(next.sceneId || next.plateId)) return;
+  setTimeout(() => {
+    if (token !== showcasePlayToken) return;
+    if (next.sceneId) liveStage.preloadScene(next.sceneId, next); else liveStage.preloadPlate(next.plateId, next);
+  }, 2500);
 }
 
 function enqueueLevelUp(event) {
@@ -726,7 +747,7 @@ function playLiveSequence(seqPayload) {
   engine.hideRoyalPodium();
   const seqCategory = String(seqPayload.category || '').toLowerCase();
   let tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true, rankingCategory: seqCategory }));
-  if (style === 'scenes') tagged = assignTopScenes(tagged).map((item) => ({ ...item, withCard: true }));
+  if (style === 'scenes') tagged = assignTopDesigns(tagged).map((item) => ({ ...item, withCard: true }));
   // Insertar al frente de la cola para iniciar inmediatamente en orden #3 -> #2 -> #1
   levelUpQueue.unshift(...tagged);
   updateQueueChip();
@@ -1508,10 +1529,10 @@ socket.on('showcase:show-mvp', ({ id } = {}) => {
   scheduleNextMvp();
 });
 // Ascenso pedido desde la pestaña «MVP» de la pantalla
-socket.on('showcase:show-ascenso', ({ id, sceneId = '' } = {}) => {
+socket.on('showcase:show-ascenso', ({ id, sceneId = '', plateId = '' } = {}) => {
   const m = mvps.find((x) => x.id === id);
   if (!m || !config.isPoweredOn) return;
-  const event = { ...m, isAscenso: true, sceneId: SCENES.some((s) => s.id === sceneId) ? sceneId : '' };
+  const event = { ...m, isAscenso: true, sceneId: SCENES.some((s) => s.id === sceneId) ? sceneId : '', plateId: PLATE_IDS.includes(plateId) ? plateId : '' };
   for (let i = levelUpQueue.length - 1; i >= 0; i--) if (levelUpQueue[i].isAscenso) levelUpQueue.splice(i, 1); // vale el último que se tocó
   // Un top o una subida de nivel del LIVE no se corta; otro Ascenso pedido a mano sí se cambia al momento
   if (isInterrupting && currentMode !== 'ascenso') { levelUpQueue.push(event); updateQueueChip(); return; }
@@ -1661,7 +1682,7 @@ const galleryOptions = {
 galleries.push(initPlates({ ...galleryOptions, panel: $('mvp-plates-panel') }), initLevelScenes({ ...galleryOptions, panel: $('level-scenes-panel') }));
 document.querySelectorAll('.tab-btn[data-tab="plates"], .tab-btn[data-tab="ascensos"]').forEach((b) => b.addEventListener('click', refreshGalleries));
 
-// Pestaña «MVP» en el borde de la pantalla: tocar a alguien muestra su Ascenso (o uno al azar, si no tiene)
+// Pestaña «MVP» en el borde de la pantalla: tocar a alguien muestra su Ascenso (o una Placa de Estudio, si no tiene)
 mvpTray = initMvpTray({
   getMvps: () => mvps,
   getConfig: () => config,
@@ -1669,9 +1690,10 @@ mvpTray = initMvpTray({
   show: async (m) => {
     sound.unlock();
     const waiting = isInterrupting && currentMode !== 'ascenso';
-    // El Ascenso se elige aquí y viaja con el pedido: así sale el mismo en todas las pantallas
+    // El diseño se elige aquí y viaja con el pedido: así sale el mismo en todas las pantallas
+    const { sceneId, plateId } = assignTopDesigns([m])[0];
     const res = await fetch(`/api/mvps/${encodeURIComponent(m.id)}/ascenso`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scene: assignTopScenes([m])[0].sceneId })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scene: sceneId, plate: plateId })
     });
     const d = await res.json().catch(() => ({}));
     return { ok: res.ok, message: res.ok ? (waiting ? 'Sale en cuanto termine lo que hay en pantalla.' : '') : d.error };

@@ -4,6 +4,7 @@ import { THREE, clamp01, seeded, disposeTree } from '../scenes/kit.js';
 import { SceneStage } from '../scenes/stage.js';
 import { cleanName, setDetail } from './kit2d.js';
 import { loadTrack, syncTrack, stopTrack, trackTime } from '../scenes/audio.js';
+import { topInfo } from '../scenes/topInfo.js';
 
 const DIR = '/studio/assets/';
 const FOV = 30;
@@ -110,7 +111,7 @@ export class StudioStage extends SceneStage {
       this.rebuildTimer = setTimeout(async () => {
         const a = this.act;
         this.drop('ready');
-        if (a) await this.play(a.def, a.person, { ...a.opts, at: a.t });
+        if (a) await this.play(a.def, a.person, { ...a.opts, at: a.t, paused: a.paused });
       }, 220);
     }
   }
@@ -118,7 +119,7 @@ export class StudioStage extends SceneStage {
   // Construye una placa completa sin mostrarla. Devuelve null si mientras tanto se pidió otra cosa.
   async load(def, person, opts = {}) {
     this.ensure();
-    const view = this.measure(), sound = opts.sound !== false && this.soundOn() ? loadTrack(def.id, `/studio/sound/${def.id}.mp3`) : null;
+    const view = this.measure(), sound = opts.sound !== false && this.soundOn(opts) ? loadTrack(def.id, `/studio/sound/${def.id}.mp3`) : null;
     const names = [...new Set(['Montserrat', ...(def.fonts || [])])];
     const [fontList, photo, ...assets] = await Promise.all([
       Promise.all(names.map((f) => this.font(f))),
@@ -128,11 +129,12 @@ export class StudioStage extends SceneStage {
     const scene = new THREE.Scene(), root = new THREE.Group();
     scene.add(root);
     scene.background = new THREE.Color().setRGB(...(def.background || [0, 0, 0]));
-    const level = Math.max(1, Math.min(999, Math.round(Number(person.level) || 1)));
+    // En un top la placa anuncia «TOP 1» y los puntos; en el mostrador, el nivel
+    const level = Math.max(1, Math.min(999, Math.round(Number(person.level) || 1))), top = topInfo(person);
     const act = { def, person, opts, view, scene, root, t: opts.at || 0, dur: Math.max(def.len, opts.dur || 0), last: 0, frames: 0, slow: 0, trash: Object.values(Object.fromEntries(assets)) };
     const ctx = {
       stage: this, scene, root, view, photo, photoTex: photo.flat, levels: photo.levels, crop: photo.crop, fonts: Object.fromEntries(names.map((n, i) => [n, fontList[i]])), assets: Object.fromEntries(assets), rnd: seeded(41), renderer: this.renderer, camera: this.camera,
-      D: view.dist, act, person: { ...person, name: cleanName(person.nickname, cleanName(person.username)), handle: person.username ? `@${person.username}` : '', level }, club: opts.club || 'CLUB DE FANS'
+      D: view.dist, act, person: { ...person, name: cleanName(person.nickname, cleanName(person.username)), handle: person.username ? `@${person.username}` : '', level, top, word: top ? 'TOP' : 'NIVEL', num: String(top ? top.rank : level) }, club: opts.club || 'CLUB DE FANS'
     };
     setDetail((view.py * this.density()) / view.h);
     act.run = def.build(ctx);
@@ -158,6 +160,16 @@ export class StudioStage extends SceneStage {
     } catch { /* se prepara al mostrarse */ }
     if (sound) await Promise.race([sound, new Promise((r) => setTimeout(r, 2000))]);
     return act;
+  }
+
+  // Solo baja lo que hará falta (sin armar nada), para que un puesto del top entre sin espera
+  async preload(def, person, opts = {}) {
+    await Promise.all([
+      ...['Montserrat', ...(def.fonts || [])].map((f) => this.font(f)),
+      this.photo(person),
+      ...Object.values(def.assets || {}).map((f) => fetch(DIR + [].concat(f)[0]).then((r) => r.arrayBuffer())),
+      this.soundOn(opts) ? loadTrack(def.id, `/studio/sound/${def.id}.mp3`) : null
+    ]);
   }
 
   // Prepara la siguiente mientras la actual sigue en pantalla
@@ -239,7 +251,7 @@ export class StudioStage extends SceneStage {
     const now = performance.now(), raw = (now - a.last) / 1000;
     a.last = now;
     if (a.paused || document.hidden) return;
-    const dt = Math.min(a.t ? 0.1 : 0.016, raw) * this.speed, on = a.opts.sound !== false && this.soundOn();
+    const dt = Math.min(a.t ? 0.1 : 0.016, raw) * this.speed, on = a.opts.sound !== false && this.soundOn(a.opts);
     const music = this.speed === 1 && on ? trackTime(a.def.id) : null;
     if (music === null) a.t += dt;
     else { const next = a.t + raw, gap = music - next; a.t = Math.abs(gap) > 0.08 ? music : next + gap * 0.1; }

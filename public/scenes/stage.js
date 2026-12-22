@@ -217,7 +217,7 @@ export class SceneStage {
     // Si se gira el iPad, se vuelve a armar la escena con las nuevas medidas en el mismo segundo
     if (old && Math.abs(old.safeW - v.safeW) > 0.5) {
       clearTimeout(this.rebuildTimer);
-      this.rebuildTimer = setTimeout(() => { const a = this.active; if (a) this.play(a.def, a.person, { ...a.opts, at: a.t }); }, 220);
+      this.rebuildTimer = setTimeout(() => { const a = this.active; if (a) this.play(a.def, a.person, { ...a.opts, at: a.t, paused: a.paused }); }, 220);
     }
     this.active.view = Object.assign(old || {}, v);
   }

@@ -1,5 +1,6 @@
-// Pestaña «MVP» de la pantalla: abre la lista de MVP con el emblema de su Ascenso; al tocar a alguien, su Ascenso sale en el LIVE.
+// Pestaña «MVP» de la pantalla: abre la lista de MVP con el emblema de su Ascenso; al tocar a alguien, su Ascenso (o una Placa de Estudio, si no tiene) sale en el LIVE.
 import { SCENES } from './scenes/catalog.js';
+import { PLATES } from './studio/catalog.js';
 import { personKey } from './studio/handles.js';
 
 const el = (tag, cls = '', props = {}) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, props);
@@ -56,7 +57,7 @@ function picture(m, sceneId) {
 
 /** `show(mvp)` pide que salga en el LIVE y devuelve { ok, message, wait }. */
 export function initMvpTray({ getMvps, getConfig, show, onChange }) {
-  const tab = el('button', 'mvp-tab', { type: 'button', title: 'Mostrar el Ascenso de un MVP en la pantalla' });
+  const tab = el('button', 'mvp-tab', { type: 'button', title: 'Mostrar a un MVP en la pantalla' });
   tab.setAttribute('aria-label', 'Abrir la lista de MVP');
   tab.setAttribute('aria-expanded', 'false');
   tab.setAttribute('aria-controls', 'mvp-tray');
@@ -75,21 +76,24 @@ export function initMvpTray({ getMvps, getConfig, show, onChange }) {
   tray.append(head, note, grid, change);
   document.body.append(tab, tray);
 
-  const HINT = 'Toca a alguien y su Ascenso sale en la pantalla.';
+  const HINT = 'Toca a alguien y su animación sale en la pantalla.';
   let busy = false, signature = '', closeTimer = null;
   const say = (text, bad = false) => { note.textContent = text; note.classList.toggle('is-bad', bad); };
 
   function render() {
     if (tray.hidden) return;
     const cfg = getConfig(), list = getMvps(), lend = cfg.topSceneLend !== false;
-    const rows = list.map((m) => ({ m, scene: SCENES.find((s) => s.id === (cfg.levelScenes || {})[personKey(m)]) }));
+    const rows = list.map((m) => {
+      const own = (items, map) => items.find((x) => x.id === (map || {})[personKey(m)]), scene = own(SCENES, cfg.levelScenes);
+      return { m, scene, what: scene ? scene.name : !lend ? 'Emblema clásico' : own(PLATES, cfg.mvpPlates)?.name || 'Placa al azar' };
+    });
     // Solo se vuelve a dibujar si cambió algo que se ve: así la lista no salta mientras se busca a alguien
-    const next = JSON.stringify([lend, rows.map(({ m, scene }) => [m.id, nameOf(m), m.level, m.avatarUrl, scene?.id])]);
+    const next = JSON.stringify(rows.map(({ m, scene, what }) => [m.id, nameOf(m), m.level, m.avatarUrl, scene?.id, what]));
     if (next === signature) return;
     signature = next;
-    grid.replaceChildren(...rows.map(({ m, scene }) => {
+    grid.replaceChildren(...rows.map(({ m, scene, what }) => {
       const card = el('button', 'mt-card', { type: 'button' }), info = el('span', 'mt-info');
-      info.append(el('strong', '', { textContent: nameOf(m) }), el('span', '', { textContent: `Nv. ${m.level} · ${scene ? scene.name : lend ? 'Ascenso al azar' : 'Emblema clásico'}` }));
+      info.append(el('strong', '', { textContent: nameOf(m) }), el('span', '', { textContent: `Nv. ${m.level} · ${what}` }));
       card.append(picture(m, scene?.id), info);
       card.addEventListener('click', () => pick(m, card));
       return card;

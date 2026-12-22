@@ -44,7 +44,7 @@ export default {
     frag: `uniform float uImp,uCA;vec4 post(vec2 uv){vec2 d=uv-.5;vec4 c=texture2D(tMap,uv);if(uCA>.0005){c.r=texture2D(tMap,uv-d*uCA).r;c.b=texture2D(tMap,uv+d*uCA).b;}
       if(abs(uImp)>.5){float k=smoothstep(.33,.37,dot(c.rgb,vec3(.3,.59,.11)));if(uImp<0.)k=1.-k;c.rgb=mix(vec3(.0,.03,.04),vec3(.78,1.,.96),k);}return c;}` },
   build(ctx) {
-    const { root, view, assets: A, fonts, person } = ctx, W = view.safeW, k = Math.min(1.08, W / 7.2);
+    const { root, view, assets: A, fonts, person } = ctx, top = person.top, W = view.safeW, k = Math.min(1.08, W / 7.2);
     const bg = backdrop(ctx, A.bg, { z: -8, order: -60, mirror: true, margin: 1.24, uniforms: { uMagic: { value: 0 }, uDim: { value: 0.4 } },
       frag: 'float lo=smoothstep(.75,.0,uv.y);float cd=length((uv-vec2(.5,.30))*vec2(1.,1.25));c.rgb*=uDim*mix(vec3(1.),vec3(.86,.92,1.12),.7);c.rgb*=mix(.42,1.,smoothstep(.08,.5,cd));c.rgb+=c.rgb*vec3(.3,1.6,1.45)*uMagic*(.12+lo*1.3);c.rgb+=vec3(.01,.08,.075)*uMagic*lo;' }); root.add(bg);
     const shaft = cel({ w: 5.4, h: 11, z: -4, y: 1.5, order: -50, blend: 'add', frag: 'float x=(uv.x-.5)/(.34+.5*(1.-uv.y));float b=smoothstep(.5,.1,abs(x));c=vec4(vec3(.55,.78,.95)*b*pow(uv.y,1.4)*(.16+.10*fbm(vec2(uv.x*7.+uTime*.12,uv.y*1.5))),1.);' }); root.add(shaft);
@@ -84,14 +84,14 @@ export default {
     // ---- nombre y nivel
     const name = letters(person.name, { font: fonts.Cinzel, size: 1.12 * k, maxW: W * 0.9, maxH: 1.9 * k, gap: 1.08, order: 40, track: 0.02, uniforms: () => ({ uHot: { value: 0 } }), frag: 'c.rgb=mix(c.rgb,vec3(.55,1.,.95),uHot);c.rgb+=vec3(.4,1.,.92)*uHot*.5;',
       paint: (c, p, o) => { c.shadowColor = 'rgba(20,220,195,.95)'; c.shadowBlur = o.size * 0.2; p.stroke('#021a1a', 0.13); c.shadowBlur = 0; p.stroke('#05302e', 0.1); const g = c.createLinearGradient(0, -o.cap, 0, 0); g.addColorStop(0, '#ffffff'); g.addColorStop(0.55, '#e9fffb'); g.addColorStop(1, '#8ff0e0'); p.fill(g); } });
-    const NY = fitY(-3.0, name, 0.55 * k); name.position.set(0, NY, 0.3); root.add(name);
+    const NY = fitY(-3.0, name, (top ? 1.05 : 0.55) * k); name.position.set(0, NY, 0.3); root.add(name);
     const shade = cel({ w: view.w * 1.5, h: name.h + 3.2 * k, z: 0.2, y: NY - 0.3, order: 38, alpha: 0, frag: 'c=vec4(0.,.03,.04,smoothstep(1.,.35,uv.y)*smoothstep(0.,.12,uv.y+.1)*.78);' }); root.add(shade);
-    const tag = person.handle ? label(person.handle, { font: fonts.Montserrat, upper: false, size: 0.34 * k, maxW: W * 0.6, order: 41, paint: (c, p) => { p.stroke('#021a1a', 0.2); p.fill('#bff7ee'); } }) : null;
-    if (tag) { tag.position.set(0, NY - name.h / 2 - 0.4 * k, 0.3); root.add(tag); }
+    const tag = top ? label(top.points, { font: fonts.BebasNeue, size: 0.98 * k, maxW: W * 0.86, order: 41, paint: (c, p, o) => { c.shadowColor = 'rgba(20,220,195,.9)'; c.shadowBlur = o.size * 0.2; p.stroke('#021a1a', 0.2); c.shadowBlur = 0; p.fill('#fff4cf'); } }) : person.handle ? label(person.handle, { font: fonts.Montserrat, upper: false, size: 0.34 * k, maxW: W * 0.6, order: 41, paint: (c, p) => { p.stroke('#021a1a', 0.2); p.fill('#bff7ee'); } }) : null;
+    if (tag) { tag.position.set(0, NY - name.h / 2 - (top ? 0.64 : 0.4) * k, 0.3); root.add(tag); }
     const seal = new THREE.Group(), SW = 1.12 * k, SH = 1.72 * k;
     seal.add(cel({ w: SW, h: SH, order: 44, frag: 'vec2 q=uv-.5;float e=.5-abs(q.x)-(vn(uv*vec2(3.,26.))-.5)*.035,h=.5-abs(q.y)-(vn(uv*vec2(26.,3.)+9.)-.5)*.022;float a=smoothstep(.02,.03,min(e,h*1.5));vec3 pc=vec3(.93,.89,.78)*(.86+.2*fbm(uv*9.));float bx=min(e,h*1.5);float fr=smoothstep(.085,.09,bx)*smoothstep(.115,.11,bx)+.7*smoothstep(.125,.13,bx)*smoothstep(.138,.133,bx);c=vec4(mix(pc,vec3(.76,.10,.07),fr*.92),a);' }));
-    const red = (c, p) => p.fill('#b5170f'), s1 = label('NIVEL', { font: fonts.Montserrat, size: 0.27 * k, maxW: SW * 0.62, order: 45, track: 0.1, paint: red }), s2 = label(String(person.level), { font: fonts.BebasNeue, size: 1.0 * k, maxW: SW * 0.62, order: 45, paint: red });
-    s1.position.y = 0.45 * k; s2.position.y = -0.16 * k; seal.add(s1, s2); const SX = Math.min(W * 0.36, RM * 1.32), SY = MY - RM * 0.72; seal.position.set(SX, SY, 0.4); root.add(seal);
+    const red = (c, p) => p.fill('#b5170f'), s1 = label(person.word, { font: fonts.Montserrat, size: 0.27 * k, maxW: SW * 0.62, order: 45, track: 0.1, paint: red }), s2 = label(person.num, { font: fonts.BebasNeue, size: (top ? 1.25 : 1.0) * k, maxW: SW * 0.62, order: 45, paint: red });
+    s1.position.y = 0.45 * k; s2.position.y = -0.16 * k; seal.add(s1, s2); const SX = Math.min(W * 0.36, RM * 1.32), SY = MY - RM * 0.72; seal.position.set(SX, SY, 0.4); root.add(seal); const SS = top ? 1.22 : 1;
 
     // ---- partículas
     const motes = screen(ctx, { z: 1, order: 30, blend: 'add', uniforms: { uM: { value: 0 } }, frag: 'vec3 o=vec3(0.);for(int i=0;i<3;i++){float f=float(i);vec2 g=vec2(uv.x*uAsp,uv.y)*(7.+f*4.)-vec2(sin(uTime*.3+f)*.3,uTime*(.55+f*.35)*(.6+uM));vec2 id=floor(g),q=fract(g)-.5;float h=fract(sin(dot(id,vec2(127.1,311.7))+f*17.)*43758.5);vec2 of=vec2(fract(h*37.)-.5,fract(h*91.)-.5)*.6;float d=length((q-of)*vec2(1.,.7));o+=vec3(.35,1.,.9)*step(.72,h)*smoothstep(.09*(1.-f*.2),.0,d)*(.5+.5*sin(uTime*5.+h*40.));}c=vec4(o*uM*smoothstep(1.,.3,uv.y),1.);' }); root.add(motes);
@@ -129,8 +129,8 @@ export default {
         face.visible = t > FACE; face.u.uRv.value = seg(t, FACE, FACE + 0.6, E.out2); face.scale.setScalar(lerp(0.75, 1, seg(t, FACE, FACE + 0.5, E.outBack)) * (1 + 0.008 * Math.sin(t * 1.4))); face.u.uSh.value = lerp(-1.7, 1.7, ((t - 4.2) % 3.2) / 0.8);
         shade.u.uAlpha.value = seg(t, NAME - 0.2, NAME + 0.3);
         for (const l of name.letters) { const a = NAME + l.i * Math.min(0.045, 0.5 / l.n), q = seg(t2, a, a + 0.26, E.out3); l.holder.visible = t2 >= a; l.holder.scale.set(lerp(0.7, 1, q), lerp(2.6, 1, q), 1); l.holder.position.y = l.y + (1 - q) * 0.5; l.u.uAlpha.value = clamp01(q * 2); l.u.uHot.value = 1 - seg(t, a + 0.08, a + 0.5) + 0.35 * Math.max(0, Math.sin(t * 2.4 - l.x * 1.2) - 0.8) * 4 * (t > 4.2 ? 1 : 0); }
-        if (tag) tag.u.uAlpha.value = seg(t, NAME + 0.55, NAME + 0.85);
-        const q = seg(t, SEAL, SEAL + 0.16, E.in2 || E.io); seal.visible = t > SEAL; seal.scale.setScalar(lerp(2.6, 1, q)); seal.rotation.z = -0.1 + (1 - q) * 0.5 + 0.05 * Math.sin((t - SEAL) * 7) * Math.exp(-(t - SEAL) * 2.4) + 0.012 * Math.sin(t * 1.7);
+        if (tag) tag.u.uAlpha.value = seg(t, NAME + 0.55, NAME + 0.85); if (top) tag.scale.setScalar(lerp(1.4, 1, seg(t, NAME + 0.55, NAME + 0.85, E.out3)));
+        const q = seg(t, SEAL, SEAL + 0.16, E.in2 || E.io); seal.visible = t > SEAL; seal.scale.setScalar(lerp(2.6, 1, q) * SS); seal.rotation.z = -0.1 + (1 - q) * 0.5 + 0.05 * Math.sin((t - SEAL) * 7) * Math.exp(-(t - SEAL) * 2.4) + 0.012 * Math.sin(t * 1.7);
         motes.u.uM.value = close ? 0.25 * power : 0.35 + 0.9 * up; drops.u.uT.value = t - BURST; scraps.u.uT.value = t - BURST; storm.u.uT.value = out > 0 ? out * 0.7 : -1; twinkle.u.uAlpha.value = seg(t, FACE + 0.4, FACE + 1);
         // Cámara e impactos
         fxu.uImp.value = impact(t, EYES, 2) || impact(t, BURST, 4); fxu.uCA.value = 0.05 * hit(t, BURST, 5) + 0.02 * hit(t, EYES, 7) + 0.012 * hit(t, SEAL + 0.14, 9);

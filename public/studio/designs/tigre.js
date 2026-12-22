@@ -11,7 +11,7 @@ export default {
   background: [0.04, 0.02, 0.02],
   post: { vig: 0.3, grain: 0.035, uniforms: () => ({ uNeg: { value: 0 }, uRing: { value: 0 } }), frag: `uniform float uNeg,uRing;vec4 post(vec2 uv){vec2 d=uv-.5;float r=length(d*vec2(uRes.x/uRes.y,1.));if(uRing>0.){float w=uRing*1.1;uv-=normalize(d+1e-4)*exp(-pow((r-w)*9.,2.))*.035*(1.-uRing);}vec4 c=texture2D(tMap,uv);float g=dot(c.rgb,vec3(.3,.59,.11));if(uNeg>0.)c.rgb=mix(vec3(.72,.03,.05),vec3(.03,.01,.01),step(.5,g));if(uNeg<0.)c.rgb=mix(vec3(.02),vec3(.98,.94,.86),step(.5,g));return c;}` },
   build(ctx) {
-    const { root, view, assets: A, fonts, person } = ctx, W = view.safeW, k = Math.min(1.12, W / 7);
+    const { root, view, assets: A, fonts, person } = ctx, top = person.top, W = view.safeW, k = Math.min(1.12, W / 7);
     const back = new THREE.Group(), front = new THREE.Group(); root.add(back, front);
 
     // ---- Detrás de la hoja: el mundo rojo y la placa
@@ -48,20 +48,21 @@ export default {
     guard.position.set(0, R * 0.98, 0.1); plate.add(guard);
 
     // Nombre: pinceladas marfil sobre un brochazo negro
-    const LY = -2.55, stroke = (() => {
+    const LY = top ? -2.42 : -2.55, stroke = (() => {
       const S = [1400, 420], cv = canvas(...S), c = cv.getContext('2d'), sm = new StrokeMap(...S), mid = S[1] / 2;
       for (let b = 0; b < 90; b++) { const y = mid + (b / 89 - 0.5) * 300, x0 = 40 + rand(b, 2) * 70, x1 = 1360 - rand(b, 3) ** 2 * 330; c.strokeStyle = rand(b, 4) > 0.8 ? '#2a0f0c' : '#0a0403'; c.lineWidth = 3 + rand(b, 5) * 5; c.beginPath(); c.moveTo(x0, y + 12); c.bezierCurveTo(450, y - 26, 950, y + 24, x1, y - 10); c.stroke(); }
       sm.stroke([[30, mid + 12], [450, mid - 14], [950, mid + 14], [1390, mid - 10]], { r: 200, step: 0.08 });
       return cel({ map: tex(cv, { mip: true }), reveal: sm.tex(), w: 1, h: 1, order: 12 });
     })();
-    const name = letters(person.name, { font: fonts.Knewave, size: 1.35 * k, maxW: W * 0.82, maxH: 1.75 * k, gap: 1.0, order: 20, track: 0.01,
+    const name = letters(person.name, { font: fonts.Knewave, size: 1.35 * k, maxW: W * 0.82, maxH: (top ? 1.5 : 1.75) * k, gap: 1.0, order: 20, track: 0.01,
       paint: (c, p, o) => { p.stroke('#0a0403', 0.2); const g = c.createLinearGradient(0, -o.cap, 0, 0); g.addColorStop(0, '#fffaf0'); g.addColorStop(0.55, '#ffe7b0'); g.addColorStop(1, '#f0a93c'); p.fill(g); p.clip(() => { c.strokeStyle = 'rgba(150,60,10,.28)'; c.lineWidth = o.size * 0.012; for (let i = 0; i < 9; i++) { const y = -o.cap * (i / 9) - rand(i, o.i) * 8; c.beginPath(); c.moveTo(-10, y); c.lineTo(o.w + 10, y - 9); c.stroke(); } }); } });
     name.position.set(0, LY, 0.2); stroke.scale.set(Math.min(W * 1.02, name.w + 1.7 * k), name.h + 0.95 * k, 1); stroke.position.set(0, LY, 0.1); back.add(stroke, name);
     // Sello rojo con el nivel
     const sealC = canvas(420, 420), sc = sealC.getContext('2d');
     { const r = 40; sc.fillStyle = '#ffd36b'; sc.beginPath(); sc.moveTo(30 + r, 30); sc.arcTo(390, 30, 390, 390, r); sc.arcTo(390, 390, 30, 390, r); sc.arcTo(30, 390, 30, 30, r); sc.arcTo(30, 30, 390, 30, r); sc.fill(); sc.lineWidth = 12; sc.strokeStyle = '#4a0709'; sc.strokeRect(52, 52, 316, 316); }
     const seal = new THREE.Group(), sealBg = cel({ map: tex(sealC, { mip: true }), w: 1.5 * k, h: 1.5 * k, order: 24, frag: 'float n=fbm(uv*26.);c.a*=smoothstep(.2,.32,n+.12);c.rgb*=.9+.2*vn(uv*60.);' });
-    const lvT = label('NIVEL', { font: fonts.Montserrat, size: 0.3 * k, maxW: 1.1 * k, order: 25, paint: (c, p) => p.fill('#4a0709') }), lvN = label(String(person.level), { font: fonts.Knewave, size: 0.95 * k, maxW: 1.08 * k, order: 25, track: 0, paint: (c, p) => p.fill('#4a0709') });
+    const lvT = label(person.word, { font: fonts.Montserrat, size: 0.3 * k, maxW: 1.1 * k, order: 25, paint: (c, p) => p.fill('#4a0709') }), lvN = label(person.num, { font: fonts.Knewave, size: (top ? 1.12 : 0.95) * k, maxW: 1.08 * k, order: 25, track: 0, paint: (c, p) => p.fill('#4a0709') });
+    const pts = top ? label(top.points, { font: fonts.Knewave, size: 0.8 * k, maxW: W * 0.82, order: 23, paint: (c, p) => { p.stroke('#0a0403', 0.36); p.stroke('#8c0f12', 0.17); p.fill('#ffe7b0'); } }) : null; if (pts) { pts.position.set(0, LY - name.h / 2 - 0.82 * k, 0.25); back.add(pts); }
     lvT.position.y = 0.4 * k; lvN.position.y = -0.16 * k; seal.add(sealBg, lvT, lvN); seal.position.set(R * 0.98, PY - R * 0.82, 0.3); back.add(seal);
     const flakes = bits({ n: 26, color: [0xffd36b, 0xffe9a8, 0xe39a22], shape: 1, size: [0.04, 0.12], speed: [0.6, 3.4], grav: -0.5, drag: 0.6, life: 4.5, from: 1.2, order: 30 }); flakes.position.set(0, PY, 0.3); back.add(flakes);
 
@@ -129,6 +130,7 @@ export default {
           stroke.u.uT.value = seg(on(t, 24), NAME, NAME + 0.26, E.io) * 1.05;
           for (const l of name.letters) { const a = NAME + 0.14 + l.i * 0.045, q = seg(t, a, a + 0.24, E.outBack); l.holder.visible = t >= a; l.holder.scale.setScalar(lerp(1.9, 1, q)); l.u.uAlpha.value = clamp01((t - a) / 0.08); l.holder.rotation.z = (1 - q) * 0.35 * (l.i % 2 ? 1 : -1) + Math.sin(t2 * 1.6 + l.i) * 0.008; l.holder.position.y = l.y + Math.sin(t2 * 1.8 + l.i * 0.7) * 0.018; }
           const q = seg(t, SEAL - 0.13, SEAL, E.in3); seal.visible = t > SEAL - 0.13; seal.scale.setScalar(lerp(3, 1.28, q) * (1 - 0.08 * hit(t, SEAL, 14))); seal.rotation.z = lerp(0.5, -0.1, q);
+          if (pts) { const w = seg(t, SEAL + 0.12, SEAL + 0.3, E.in2); pts.visible = t > SEAL + 0.12; pts.scale.setScalar(lerp(1.6, 1, w)); pts.u.uAlpha.value = w; }
           flakes.u.uT.value = ((t - RING) % 4.5);
         }
         if (t < 0.1) u.uFlash.value.set(0.95, 0.91, 0.82, 1 - t / 0.1);

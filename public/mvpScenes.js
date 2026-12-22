@@ -177,6 +177,16 @@ function createGallery({ items, base, load, person, action, badge, soundOn, onOp
   return { grid, open, close, paint, get isOpen() { return Boolean(openId); } };
 }
 
+// La muestra se puede ver tal como sale en un top, con su puesto y sus puntos
+function viewAs(id, normal) {
+  const as = el('select', 'input', { id });
+  as.append(...[['', normal], ['1', 'Top 1 de la batalla'], ['2', 'Top 2 de la batalla'], ['3', 'Top 3 de la batalla']].map(([value, textContent]) => el('option', '', { value, textContent })));
+  return {
+    parts: [el('label', 'field-label', { textContent: 'Ver la muestra como', htmlFor: id }), as],
+    apply: (p) => (as.value ? { ...p, isRankingItem: true, rankingCategory: 'battle', rank: Number(as.value), score: [24800, 15300, 9450][as.value - 1] } : p)
+  };
+}
+
 /** Pestaña Placas MVP: elegir qué sale en el mostrador. */
 export function initPlates({ panel, getMvps, getConfig, patchConfig, isSoundOn, onOpen, onClose }) {
   const all = PLATES.map((p) => p.id);
@@ -200,7 +210,7 @@ export function initPlates({ panel, getMvps, getConfig, patchConfig, isSoundOn, 
   soundIn.addEventListener('change', () => save({ mvpPlateSound: soundIn.checked }));
   head.append(seg, state, soundRow);
 
-  const who = box('Placa de cada persona', 'Las placas se turnan solas. Si quieres que alguien tenga siempre la misma, elígela aquí.');
+  const who = box('Placa de cada persona', 'Las placas se turnan solas. Si quieres que alguien tenga siempre la misma, elígela aquí: también será la suya en los tops si no tiene un Ascenso propio.');
   const picker = personPicker({ getMvps, label: '¿Quién?', onChange: () => refresh() });
   const fix = el('select', 'input', { id: 'plate-fixed' });
   fix.append(el('option', '', { value: '', textContent: 'Se turnan todas' }), ...PLATES.map((p) => el('option', '', { value: p.id, textContent: `Siempre ${p.name}` })));
@@ -210,10 +220,11 @@ export function initPlates({ panel, getMvps, getConfig, patchConfig, isSoundOn, 
     getConfig().mvpPlates = map;
     patchConfig({ setMvpPlate: { user, design: fix.value } });
   });
-  who.append(picker.wrap, el('label', 'field-label', { textContent: 'Su placa', htmlFor: fix.id }), fix);
+  const as = viewAs('plate-as', 'Mostrador (con su nivel)');
+  who.append(picker.wrap, el('label', 'field-label', { textContent: 'Su placa', htmlFor: fix.id }), fix, ...as.parts);
 
   const gallery = createGallery({
-    items: PLATES, base: '/studio', person: () => picker.person(), soundOn: isSoundOn, onOpen, onClose,
+    items: PLATES, base: '/studio', person: () => as.apply(picker.person()), soundOn: isSoundOn, onOpen, onClose,
     badge: (s) => (s.three ? '3D' : s.urban ? 'Urbana' : ''),
     load: async () => { const m = await import('./studio/index.js'); return { Stage: m.StudioStage, design: m.loadPlate, unlock: m.unlockSceneAudio }; },
     action: {
@@ -253,10 +264,8 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
   other.addEventListener('input', () => refresh());
   const state = el('p', 'small-note');
   state.setAttribute('role', 'status');
-  // La muestra se puede ver como subida de nivel o como saldría en un top, con puesto y puntos
-  const as = el('select', 'input', { id: 'level-scene-as' });
-  as.append(...[['', 'Subida de nivel'], ['1', 'Top 1 de la batalla'], ['2', 'Top 2 de la batalla'], ['3', 'Top 3 de la batalla']].map(([value, textContent]) => el('option', '', { value, textContent })));
-  head.append(picker.wrap, other, el('label', 'field-label', { textContent: 'Ver la muestra como', htmlFor: as.id }), as, state);
+  const as = viewAs('level-scene-as', 'Subida de nivel');
+  head.append(picker.wrap, other, ...as.parts, state);
 
   // Qué sale en el Top 3 del LIVE
   const topBox = box('¿Qué sale en el Top 3 y el MVP de la batalla?', 'También vale para los tops de donadores, Tap Tap y chat.');
@@ -273,7 +282,7 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
   const topNote = el('p', 'small-note');
   topNote.setAttribute('role', 'status');
   const lendRow = el('label', 'toggle-line'), lendIn = el('input', '', { type: 'checkbox' });
-  lendRow.append(lendIn, 'Dar uno al azar a quien no tenga Ascenso propio');
+  lendRow.append(lendIn, 'Dar una Placa de Estudio a quien no tenga Ascenso propio');
   lendIn.addEventListener('change', () => save({ topSceneLend: lendIn.checked }));
   const tryBtn = el('button', 'btn btn-ghost btn-sm', { type: 'button', textContent: '▶ Probar un Top 3 de ejemplo en la pantalla' });
   tryBtn.addEventListener('click', () => tryTop?.());
@@ -281,8 +290,7 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
 
   const typed = () => other.value.trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32);
   const user = () => (picker.other ? typed() : personKey(picker.person()));
-  const asTop = (p) => (as.value ? { ...p, isRankingItem: true, rankingCategory: 'battle', rank: Number(as.value), score: [24800, 15300, 9450][as.value - 1] } : p);
-  const person = () => asTop(picker.other ? { ...DEMO, nickname: typed() || DEMO.nickname, username: typed() || DEMO.username, avatarUrl: typed() ? '' : DEMO.avatarUrl, level: picker.person().level } : picker.person());
+  const person = () => as.apply(picker.other ? { ...DEMO, nickname: typed() || DEMO.nickname, username: typed() || DEMO.username, avatarUrl: typed() ? '' : DEMO.avatarUrl, level: picker.person().level } : picker.person());
   const shown = () => (picker.other ? (typed() ? `@${typed()}` : '') : picker.person().nickname || picker.person().username);
 
   function assign(u, design) {
@@ -322,7 +330,7 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
     lendRow.hidden = style !== 'scenes';
     topNote.textContent = style === 'podium' ? 'Salen los tres juntos en el podio 3D de oro, plata y bronce.'
       : style === 'sequence' ? 'Sale la placa de cada puesto, una por una: 3, 2 y 1.'
-        : `Sale el Ascenso de cada puesto (3, 2 y 1) con su medalla y sus puntos. ${lend ? 'A quien no tenga uno propio le toca uno al azar, sin repetir en el mismo top.' : 'Quien no tenga uno propio sale con su emblema clásico, también con su TOP y sus puntos.'} Los tres duran unos 37 segundos.`;
+        : `Sale el Ascenso de cada puesto (3, 2 y 1) con su TOP y sus puntos. ${lend ? 'A quien no tenga uno propio le toca una Placa de Estudio al azar, también con su TOP y sus puntos.' : 'Quien no tenga uno propio sale con su emblema clásico, también con su TOP y sus puntos.'} Los tres duran unos 37 segundos.`;
     state.textContent = !u ? 'Escribe su @usuario y luego toca «Asignar» en la animación que quieras.' : mine ? `${shown()} tiene «${mine}». Toca otra para cambiarla, o la misma para quitarla.` : `${shown()} usa la animación normal. Toca «Asignar» en la que quieras darle.`;
     const known = new Map((getMvps() || []).map((m) => [personKey(m), m.nickname || m.username]));
     const entries = Object.entries(map()).filter(([, id]) => nameOf(SCENES, id));

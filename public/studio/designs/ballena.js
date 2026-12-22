@@ -10,7 +10,7 @@ export default {
   assets: { sky: 'cosmos_limpio.webp', moon: 'luna.webp', whale: 'ballena.webp' }, background: [0.02, 0.04, 0.12],
   post: { vig: 0.32, grain: 0.03 },
   build(ctx) {
-    const { root, view, assets: A, fonts, person } = ctx, W = view.safeW, k = Math.min(1.1, W / 7.2);
+    const { root, view, assets: A, fonts, person } = ctx, top = person.top, W = view.safeW, k = Math.min(1.1, W / 7.2);
     const sky = backdrop(ctx, A.sky, { z: -9, order: -60, mirror: true, margin: 1.22, uniforms: { uOn: { value: 0 } },
       frag: 'float st=smoothstep(.55,.8,max(c.r,max(c.g,c.b)))*smoothstep(.44,.62,uv.y);c.rgb*=mix(.35,1.,uOn);c.rgb+=c.rgb*st*.55*sin(uTime*2.4+dot(uv,vec2(47.,31.)))*uOn;' }); root.add(sky);
     // Mar de nubes: el mismo cuadro recortado en olas a dos distancias
@@ -37,9 +37,17 @@ export default {
     const LY = -2.35, name = letters(person.name, { font: fonts.PlayfairDisplay, upper: false, size: 1.25 * k, maxW: W * 0.86, maxH: 1.95 * k, gap: 1.06, order: 40, track: 0.015,
       paint: (c, p, o) => { c.shadowColor = 'rgba(20,30,100,.95)'; c.shadowBlur = o.size * 0.22; p.stroke('#14205c', 0.13); c.shadowBlur = 0; const g = c.createLinearGradient(0, -o.cap * 1.05, 0, o.size * 0.1); g.addColorStop(0, '#ffffff'); g.addColorStop(0.5, '#fff3cf'); g.addColorStop(1, '#ffc97a'); p.fill(g); } });
     name.position.set(0, LY, 0.3); root.add(name);
-    const lv = new THREE.Group(), txt = `NIVEL ${person.level}`, lt = label(txt, { font: fonts.Montserrat, size: 0.46 * k, maxW: W * 0.5, track: 0.16, order: 42, paint: (c, p) => { p.stroke('#14205c', 0.16); p.fill('#fff6da'); } });
+    const lv = new THREE.Group(), txt = top ? top.points : `NIVEL ${person.level}`, lt = label(txt, { font: fonts.Montserrat, size: (top ? 0.66 : 0.46) * k, maxW: W * (top ? 0.8 : 0.5), track: top ? 0.05 : 0.16, order: 42, paint: (c, p) => { p.stroke('#14205c', 0.16); p.fill('#fff6da'); } });
     const line = (s) => { const m = cel({ w: 1.3 * k, h: 0.05, order: 42, flip: s < 0, frag: 'c=vec4(1.,.9,.65,uv.x*smoothstep(.5,.2,abs(uv.y-.5)));' }); m.position.x = s * -(lt.w / 2 + 0.95 * k); return m; };
-    lv.add(lt, line(1), line(-1)); lv.position.set(0, LY - name.h / 2 - 0.62 * k, 0.3); root.add(lv);
+    lv.add(lt, line(1), line(-1)); lv.position.set(0, LY - name.h / 2 - (top ? 0.76 : 0.62) * k, 0.3); root.add(lv);
+    // En un top, el puesto va en una luna pequeña junto al retrato
+    const mini = top ? new THREE.Group() : null, gold = (c, p, o) => { p.stroke('#14205c', 0.12); const g = c.createLinearGradient(0, -o.cap * 1.05, 0, 0); g.addColorStop(0, '#ffffff'); g.addColorStop(0.5, '#fff3cf'); g.addColorStop(1, '#ffc97a'); p.fill(g); };
+    if (top) {
+      const tw = label(person.word, { font: fonts.Montserrat, size: 0.36 * k, maxW: 1.2 * k, track: 0.12, order: 18, paint: gold }), tn = label(person.num, { font: fonts.PlayfairDisplay, size: 1.45 * k, maxW: 1.3 * k, order: 18, paint: gold });
+      tw.position.y = 0.58 * k; tn.position.y = -0.2 * k;
+      mini.add(cel({ w: 3.1 * k, h: 3.1 * k, order: 16, frag: 'vec2 q=(uv-.5)*3.1;float r=length(q);float rim=smoothstep(.05,.02,abs(r-.98));vec3 in_=mix(vec3(.13,.2,.56),vec3(.05,.08,.3),r)+vec3(.75,.88,1.)*step(.985,h21(floor(q*26.)))*(.5+.5*sin(uTime*3.+q.x*20.));float d=smoothstep(1.,.98,r);c=vec4(mix(vec3(1.,.88,.6),in_,d*(1.-rim)),max(max(d,rim),exp(-max(0.,r-.98)*6.)*.55*smoothstep(1.55,1.1,r)));' }), tw, tn);
+      mini.position.set(RM * 0.86, -RM * 0.66, 0.3); moon.add(mini);
+    }
 
     const path = (u) => { const a = clamp01(u); return [lerp(-W * 0.62, W * 0.66, a), -4.4 + Math.sin(a * Math.PI) * 6.1]; };
     return {
@@ -58,6 +66,7 @@ export default {
         const ct = ((t + 1.4) % 3.1) / 0.7; comet.visible = ct < 1; comet.position.set(lerp(-6, 5, ct), lerp(6.6, 3.2, ct), -6); comet.rotation.z = -0.3; comet.u.uAlpha.value = Math.sin(clamp01(ct) * Math.PI);
         for (const l of name.letters) { const a = NAME + l.i * 0.04, q = seg(t, a, a + 0.5, E.outBack); l.holder.visible = t > a; l.holder.position.y = l.y - (1 - q) * 1.5 + 0.045 * Math.sin(t * 1.7 - l.x * 0.9); l.u.uAlpha.value = clamp01((t - a) / 0.2); l.holder.rotation.z = (1 - q) * -0.4 + 0.012 * Math.sin(t * 1.5 + l.i); }
         const q = seg(t, LEVEL, LEVEL + 0.45, E.out3); lv.scale.set(lerp(0.2, 1, q), 1, 1); lt.u.uAlpha.value = q; lv.children.forEach((m) => { m.u.uAlpha.value = q; });
+        if (mini) { const w = seg(t, LEVEL - 0.3, LEVEL + 0.1, E.outBack); mini.visible = w > 0; mini.scale.setScalar(Math.max(0.01, w)); mini.rotation.z = (1 - w) * -1.4 + 0.05 * Math.sin(t * 1.4); }
         twinkle.u.uAlpha.value = open; // El propio mar de nubes sube y tapa la pantalla para dar paso a la siguiente placa
         const cover = out > 0 ? E.io(out) : 1 - seg(t, 0, 0.45, E.io); near.u.uTop.value = cover * 0.98; near.renderOrder = out > 0 || t < 0.45 ? 80 : 30;
       }

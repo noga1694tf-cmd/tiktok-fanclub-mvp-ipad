@@ -1,5 +1,6 @@
 // 9 · TU ROSTRO EN ORO — la prensa de la Casa Real acuña una moneda con la cara de la foto en relieve de oro; gira y se vuelve a todo color.
-import { THREE, E, seg, hit, lerp, clamp01, motes, burst, glow, shockRing, photoMesh, letters3D, counter3D, splitName, gemRing, circlePoints, canvasTexture, normalFromHeight, footShade, M, reliefCutout } from '../kit.js';
+import { THREE, E, seg, hit, lerp, clamp01, motes, burst, glow, shockRing, photoMesh, letters3D, splitName, gemRing, circlePoints, canvasTexture, normalFromHeight, footShade, M, reliefCutout } from '../kit.js';
+import { statRow } from '../top.js';
 import { worldPlate } from '../stage.js';
 
 const SLAM = 1.7, LIFT = 2.5, FACE = 4.3, COLOR = 5.6, NAME = 6.1, R = 2.3, CY = 1.35, AY = -2.5;
@@ -26,7 +27,7 @@ function coinHeight(photo, person) {
   const c = S / 2;
   x.strokeStyle = '#d8d8d8'; x.lineWidth = 9; x.beginPath(); x.arc(c, c, 334, 0, 7); x.stroke(); x.lineWidth = 7; x.beginPath(); x.arc(c, c, 446, 0, 7); x.stroke();
   x.fillStyle = '#e6e6e6'; for (let i = 0; i < 96; i++) { const t = (i / 96) * 6.2832; x.beginPath(); x.arc(c + Math.cos(t) * 470, c + Math.sin(t) * 470, 8.5, 0, 7); x.fill(); }
-  x.fillStyle = '#ffffff'; x.shadowColor = 'rgba(255,255,255,.5)'; x.shadowBlur = 5; const nm = String(person.name).toLocaleUpperCase('es'), n = Array.from(nm).length; arcText(x, nm, c, c, 389, -Math.PI / 2, 1, n > 16 ? 52 : 70); arcText(x, `★ NIVEL ${person.level} ★`, c, c, 391, Math.PI / 2, -1, 62); x.shadowBlur = 0;
+  x.fillStyle = '#ffffff'; x.shadowColor = 'rgba(255,255,255,.5)'; x.shadowBlur = 5; const nm = String(person.name).toLocaleUpperCase('es'), n = Array.from(nm).length; arcText(x, nm, c, c, 389, -Math.PI / 2, 1, Math.min(70, 1500 / n)); arcText(x, person.top ? `★ TOP ${person.top.rank} ★` : `★ NIVEL ${person.level} ★`, c, c, 391, Math.PI / 2, -1, 62); x.shadowBlur = 0;
   x.strokeStyle = '#ffffff'; x.lineWidth = 18; x.beginPath(); x.arc(c, c, 500, 0, 7); x.stroke();
   return cv;
 }
@@ -36,6 +37,7 @@ export default {
   id: 'moneda', name: 'Tu Rostro en Oro', tag: 'Acuña una moneda real con tu cara en relieve', emoji: '🪙', colors: ['#ffcf4a', '#7a5520', '#0d0d10'], unique: true,
   fonts: ['Cinzel'],
   assets: { bg: 'moneda_bg.webp', bgD: ['moneda_bg_d.webp', { data: true }], die: 'moneda_die.webp', dieD: ['moneda_die_d.webp', { data: true }] },
+  top: { x: 2.3, y: 3.45, z: 2.6, s: 0.92, at: NAME + 0.4, accent: 0x14324a },
   background: 0x050403, bloom: { strength: 0.24, radius: 0.5, threshold: 1.1 }, look: { shadow: 0x050200, vig: 0.45 },
   build(ctx) {
     const { root, view, assets: A, photo, fonts, person } = ctx, W = view.safeW, k = Math.min(1.08, W / 7);
@@ -70,7 +72,7 @@ export default {
     const NC = 46, mini = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.2, 0.045, 24), M.gold({ roughness: 0.2 }), NC), mt = new THREE.Matrix4(), q = new THREE.Quaternion(), eu = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3(), sd = Array.from({ length: NC }, () => [ctx.rnd(), ctx.rnd(), ctx.rnd(), ctx.rnd()]); mini.frustumCulled = false; root.add(mini);
 
     const name = letters3D(splitName(person.name, Math.round(13 * Math.min(1, W / 7.2))), { font: fonts.Cinzel, material: M.goldText(), gradient: ['#c67f1c', '#ffd672', '#fff6d6'], size: 1.4, depth: 0.36, bevel: 0.06, maxW: W * 0.79, maxH: 1.2 }); name.position.set(0, -2.55, 2.2); const shade = footShade({ y: -3.3, h: 4.8, color: 0x050301, alpha: 0.8 }); root.add(name, shade);
-    const lvl = new THREE.Group(), g2 = M.goldText(), word = letters3D('NIVEL', { font: fonts.Cinzel, material: g2, gradient: ['#d98b1c', '#ffe9b0'], size: 0.5, depth: 0.12, bevel: 0.02, maxW: 2, maxH: 0.34 }), num = counter3D({ font: fonts.Cinzel, material: g2, gradient: ['#e09422', '#ffdb80', '#ffffff'], size: 0.92, depth: 0.22, bevel: 0.04 }); word.position.x = -0.72; num.position.x = 0.94; lvl.add(word, num); lvl.position.set(0, -3.75, 2.2); root.add(lvl);
+    const lvl = statRow(person, { font: fonts.Cinzel, material: M.goldText(), numX: 0.94, maxW: W * 0.8, word: { gradient: ['#d98b1c', '#ffe9b0'], size: 0.5, depth: 0.12, bevel: 0.02, maxW: 2, maxH: 0.34 }, num: { gradient: ['#e09422', '#ffdb80', '#ffffff'], size: 0.92, depth: 0.22, bevel: 0.04 } }); lvl.position.set(0, -3.75, 2.2); root.add(lvl);
 
     return {
       update(t, rig) {
@@ -89,9 +91,9 @@ export default {
         mini.visible = t > FACE - 0.6; sd.forEach((s, i) => { const y = 7.5 - (((t - FACE + 0.6) * (2.2 + s[1] * 2.4) + s[2] * 16) % 16), on = t - FACE + 0.6 > s[2] * 2 ? 1 : 0; p3.set((s[0] - 0.5) * W * 1.5, y, s[3] < 0.35 ? 2.6 : -1.5 - s[3] * 3.5); q.setFromEuler(eu.set(t * (2 + s[1] * 4) + s[0] * 9, s[2] * 6, t * (1 + s[3] * 2))); mini.setMatrixAt(i, mt.compose(p3, q, s3.setScalar(on * (s[3] < 0.35 ? (Math.abs(p3.x) < W * 0.33 ? 0 : 1.1) : 0.9)))); }); mini.instanceMatrix.needsUpdate = true;
         shade.material.uniforms.uAlpha.value = 0.8 * seg(t, NAME - 0.3, NAME + 0.5);
         for (const l of name.userData.letters) { const a0 = NAME + l.i * 0.07, a = seg(t, a0, a0 + 0.6, E.outBack); l.holder.visible = t > a0; l.holder.rotation.y = (1 - a) * Math.PI * 1.5; l.holder.scale.setScalar(Math.max(0.001, a)); l.holder.position.y = l.y + (1 - a) * -0.6; }
-        const lv = seg(t, NAME + 0.9, NAME + 1.5, E.outBack); lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv)); num.userData.set(Math.max(1, Math.round(person.level * seg(t, NAME + 0.95, NAME + 1.9, E.out3))));
+        const lv = seg(t, NAME + 0.9, NAME + 1.5, E.outBack); lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv)); lvl.userData.count(seg(t, NAME + 0.95, NAME + 1.9, E.out3));
       },
-      dispose() { num.userData.dispose(); }
+      dispose() { lvl.userData.dispose(); }
     };
   }
 };

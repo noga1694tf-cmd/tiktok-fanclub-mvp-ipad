@@ -1,5 +1,6 @@
 // 5 · PALACIO DE HIELO — dos cisnes de cristal se encuentran sobre el lago congelado; donde se tocan crece un corazón de hielo con la foto.
 import { THREE, E, seg, hit, lerp, motes, burst, glow, shockRing, photoMesh, heartPoints, gemRing, letters3D, counter3D, splitName, iceMaterial, addRim, GLSL_NOISE, M, reliefCutout, footShade, addPose, cloneMat, springy, drift, breathe } from '../kit.js';
+import { statRow } from '../top.js';
 import { worldPlate } from '../stage.js';
 
 const MEET = 3.0, HEART = 3.2, THAW = 4.5, NAME = 5.7, FY = -4.05;
@@ -22,6 +23,7 @@ export default {
   id: 'hielo', name: 'Palacio de Hielo', tag: 'Dos cisnes de cristal y un corazón congelado', emoji: '❄️', colors: ['#9fe3ff', '#3fa9f5', '#0b1c4a'],
   fonts: ['Cinzel'],
   assets: { bg: 'hielo_bg.webp', bgD: ['hielo_bg_d.webp', { data: true }], swan: 'hielo_swan.webp', swanD: ['hielo_swan_d.webp', { data: true }] },
+  top: { x: 0, y: -1.85, z: 2.9, s: 0.86, at: NAME + 0.7, accent: 0x0a3f86 },
   background: 0x020a1c, bloom: { strength: 0.2, radius: 0.55, threshold: 1.15 }, look: { shadow: 0x000614, vig: 0.38 },
   build(ctx) {
     const { root, view, assets: A, photo, fonts, person } = ctx, W = view.safeW, k = Math.min(1.05, W / 7.5), HY = 0.95;
@@ -91,6 +93,8 @@ export default {
     for (let i = 0; i < bp.count; i += 2) { const ax = bp.getX(i), ay = bp.getY(i), bx = bp.getX(i + 1), by = bp.getY(i + 1), l = Math.hypot(bx - ax, by - ay); q.setFromAxisAngle(zx, Math.atan2(by - ay, bx - ax)); mt.compose(new THREE.Vector3((ax + bx) / 2, (ay + by) / 2, 0), q, new THREE.Vector3(l + 0.03, 1, 1)); inst.setMatrixAt(i / 2, mt); bars.push(l); } fg.dispose();
     const num = counter3D({ font: fonts.Cinzel, material: nm, gradient: ['#4fb8ff', '#d8f4ff', '#ffffff'], size: person.level > 99 ? 0.6 : 0.82, depth: 0.2, bevel: 0.04 }); num.position.z = 0.3;
     const word = letters3D('NIVEL', { font: fonts.Cinzel, material: nm, gradient: ['#8fdcff', '#ffffff'], size: 0.42, depth: 0.08, bevel: 0.014, maxW: 1.7, maxH: 0.3 }); word.position.set(0, -1.32, 0.2);
+    const stat = person.top ? statRow(person, { font: fonts.Cinzel, material: nm, maxW: W * 0.8, word: { gradient: ['#8fdcff', '#ffffff'], size: 0.42, depth: 0.1, bevel: 0.016 }, num: { gradient: ['#4fb8ff', '#d8f4ff', '#ffffff'], size: 0.92, depth: 0.22, bevel: 0.04 } }) : null;
+    if (stat) { num.visible = word.visible = false; stat.position.set(0, -3.62, 2.6); lvl.position.y = -1.8; root.add(stat); }
     const disc = new THREE.Mesh(new THREE.CircleGeometry(0.62, 6), new THREE.MeshBasicMaterial({ color: 0x06245c, transparent: true, opacity: 0.88 })); disc.position.z = 0.05; lvl.add(disc, inst, num, word); lvl.position.set(0, FY + 1.42, 2.3); lvl.scale.setScalar(0.8); root.add(lvl);
 
     return {
@@ -110,9 +114,11 @@ export default {
         ring.userData.at(t, HEART + 0.12, 1.1); shade.material.uniforms.uAlpha.value = 0.62 * seg(t, NAME - 0.3, NAME + 0.6); shade2.material.uniforms.uAlpha.value = 0.7 * seg(t, NAME + 0.5, NAME + 1.3);
         for (const l of name.userData.letters) { const a = seg(t, NAME + l.i * 0.055, NAME + 0.55 + l.i * 0.055, E.outBack); l.holder.visible = a > 0; l.holder.scale.set(Math.max(0.001, a), Math.max(0.001, a), Math.max(0.001, a)); l.holder.rotation.y = (1 - a) * 2.4; l.holder.position.y = l.y + (1 - a) * 1.4 + Math.sin(t * 1.3 + l.i * 0.6) * 0.025; }
         nm.emissiveIntensity = 0.2 + hit(t, NAME + 0.6, 1.5) * 0.7;
-        const lv = seg(t, NAME + 0.9, NAME + 1.6, E.outBack); lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv * 0.86)); inst.rotation.z = lerp(-2.4, 0, seg(t, NAME + 0.9, NAME + 2, E.out3)) + Math.max(0, t - NAME - 2) * 0.07; num.userData.set(Math.max(1, Math.round(person.level * seg(t, NAME + 1, NAME + 1.9, E.out3))));
+        const lv = seg(t, NAME + 0.9, NAME + 1.6, E.outBack); lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv * (stat ? 0.84 : 0.86)));
+        if (stat) { stat.visible = lv > 0; stat.scale.setScalar(Math.max(0.001, lv)); stat.userData.count(seg(t, NAME + 1, NAME + 1.9, E.out3)); }
+        inst.rotation.z = lerp(-2.4, 0, seg(t, NAME + 0.9, NAME + 2, E.out3)) + Math.max(0, t - NAME - 2) * 0.07; num.userData.set(Math.max(1, Math.round(person.level * seg(t, NAME + 1, NAME + 1.9, E.out3))));
       },
-      dispose() { num.userData.dispose(); }
+      dispose() { num.userData.dispose(); stat?.userData.dispose(); }
     };
   }
 };

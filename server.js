@@ -786,6 +786,21 @@ async function resolveSafeLiveAvatar(user) {
   return '';
 }
 
+// La batalla a veces solo trae el apodo. Si esa persona ya está en la lista de MVP o de Super Fans se usa su @ real:
+// así salen su foto propia y su Ascenso, y no los de alguien «desconocido».
+function withKnownHandle(u) {
+  const low = (s) => String(s || '').trim().replace(/^@/, '').toLowerCase();
+  const handle = low(u?.username);
+  if (!u || appState.mvps.some((m) => low(m.username) === handle) || appState.config.levelScenes?.[handle]) return u;
+  const uid = String(u.userId || '');
+  let known = uid ? appState.mvps.find((m) => m.id === `live-${uid}`) || superFansList().find((f) => String(f.userId || '') === uid) : null;
+  if (!known && handle === low(u.nickname)) {
+    const same = appState.mvps.filter((m) => low(m.nickname) === handle);
+    if (same.length === 1) known = same[0]; // con dos apodos iguales no se adivina
+  }
+  return known?.username ? { ...u, username: known.username } : u;
+}
+
 function formatMetricNumber(n) {
   return Number(n || 0).toLocaleString('es-MX');
 }
@@ -907,7 +922,7 @@ async function emitLiveRankingSequence(category, { count = 3, simulate = false, 
   }
 
   const enriched = await Promise.all(
-    raw.slice(0, Math.max(1, Math.min(3, Number(count) || 3))).map(async (u) => ({
+    raw.slice(0, Math.max(1, Math.min(3, Number(count) || 3))).map(withKnownHandle).map(async (u) => ({
       ...u,
       avatarUrl: await resolveSafeLiveAvatar(u)
     }))
@@ -985,7 +1000,7 @@ detector.on('battleFinished', async (battlePayload) => {
 
 async function emitBattleTop3(battlePayload) {
   const enriched = await Promise.all(
-    battlePayload.top3.slice(0, 3).map(async (u) => ({
+    battlePayload.top3.slice(0, 3).map(withKnownHandle).map(async (u) => ({
       ...u,
       avatarUrl: await resolveBattleAvatarQuick(u)
     }))
@@ -1459,7 +1474,7 @@ app.post('/api/config', (req, res) => {
   if (body.voiceDefaultCount === 1 || body.voiceDefaultCount === 3) {
     appState.config.voiceDefaultCount = body.voiceDefaultCount;
   }
-  if (body.top3DisplayStyle === 'podium' || body.top3DisplayStyle === 'sequence') {
+  if (['podium', 'sequence', 'scenes'].includes(body.top3DisplayStyle)) {
     appState.config.top3DisplayStyle = body.top3DisplayStyle;
   }
   if (typeof body.technoVolume === 'number' && body.technoVolume >= 0 && body.technoVolume <= 1) {
@@ -1480,6 +1495,7 @@ app.post('/api/config', (req, res) => {
     'cleanCameraMode',
     'mirrorPlates',
     'mvpPlateSound',
+    'topSceneLend',
     'soundEnabled',
     'autoReloadOnUpdate',
     'capsulePartAnim',

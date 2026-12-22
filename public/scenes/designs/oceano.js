@@ -1,5 +1,6 @@
 // 7 · REINO SUBMARINO — una concha gigante se abre en un templo hundido y suelta una burbuja con la foto; medusas, cardúmenes y luz de mar.
-import { THREE, E, seg, hit, lerp, motes, burst, glow, shockRing, lightShafts, photoMesh, letters3D, counter3D, splitName, addRim, GLSL_NOISE, reliefCutout, footShade, addPose } from '../kit.js';
+import { THREE, E, seg, hit, lerp, motes, burst, glow, shockRing, lightShafts, photoMesh, letters3D, splitName, addRim, GLSL_NOISE, reliefCutout, footShade, addPose } from '../kit.js';
+import { statRow } from '../top.js';
 import { worldPlate } from '../stage.js';
 
 const OPEN = 1.7, RISE = 2.5, PHOTO = 4.0, NAME = 5.5, CY = 1.0;
@@ -8,6 +9,7 @@ export default {
   id: 'oceano', name: 'Reino Submarino', tag: 'La concha se abre y tu foto es la perla', emoji: '🌊', colors: ['#2fe0d0', '#1470d8', '#ff8fb8'],
   fonts: ['Baloo2'],
   assets: { bg: 'oceano_bg.webp', bgD: ['oceano_bg_d.webp', { data: true }], shell: 'oceano_shell.webp', shellD: ['oceano_shell_d.webp', { data: true }], coral: 'oceano_coral.webp', coralD: ['oceano_coral_d.webp', { data: true }] },
+  top: { x: 2.2, y: 3.35, z: 2.4, s: 0.92, at: NAME + 0.7, accent: 0x0a4a78 },
   background: 0x011425, bloom: { strength: 0.2, radius: 0.55, threshold: 1.15 }, look: { shadow: 0x000a16, vig: 0.38 },
   build(ctx) {
     const { root, view, assets: A, photo, fonts, person } = ctx, W = view.safeW, k = Math.min(1.08, W / 7.5);
@@ -76,8 +78,8 @@ export default {
     const foot = new THREE.Group(); foot.scale.setScalar(0.72); foot.position.z = 18.66 * 0.28; foot.add(name, shade); root.add(foot);
     const L = name.userData.letters, at = (i) => NAME + i * 0.1, bg = new THREE.SphereGeometry(1, 20, 14), bms = L.map((l) => { const m = new THREE.Mesh(bg, film.material.clone()); m.material.uniforms.uMilk.value = 0; m.renderOrder = 20; name.add(m); return m; });
     const pops = burst({ emitters: L.map((l) => ({ t: at(l.i) + 1.0, p: [l.x, -2.74 + l.y, 2.4], n: 12 })), speed: [1.2, 3.4], gravity: 0.5, life: [0.3, 0.8], size: [0.05, 0.16], colors: [0xffffff, 0xa8fff4], gain: 1.4, shape: 'bubble' }); foot.add(pops);
-    const lvl = new THREE.Group(), word = letters3D('NIVEL', { font: fonts.Baloo2, material: nm, gradient: ['#8ff4ea', '#ffffff'], size: 0.5, depth: 0.14, bevel: 0.03, maxW: 1.9, maxH: 0.36 }), num = counter3D({ font: fonts.Baloo2, material: nm, gradient: ['#ff9ac8', '#ffe2ee', '#ffffff'], size: 0.95, depth: 0.28, bevel: 0.07 });
-    word.position.x = -0.72; num.position.x = 0.82; lvl.add(word, num); lvl.position.set(0, -3.82, 2); foot.add(lvl);
+    const lvl = statRow(person, { font: fonts.Baloo2, material: nm, numX: 0.82, maxW: W * 0.8, word: { gradient: ['#8ff4ea', '#ffffff'], size: 0.5, depth: 0.14, bevel: 0.03, maxW: 1.9, maxH: 0.36 }, num: { gradient: ['#ff9ac8', '#ffe2ee', '#ffffff'], size: 0.95, depth: 0.28, bevel: 0.07 } });
+    lvl.position.set(0, -3.82, 2); foot.add(lvl);
 
     return {
       update(t, rig) {
@@ -94,9 +96,9 @@ export default {
         for (const g of jellies) { const d = g.userData, b = Math.sin(t * 2 + d.i * 1.9); g.position.set(d.x + Math.sin(t * 0.35 + d.i * 2) * 0.35, d.y - (1 - seg(t, 0.4 + d.i * 0.3, 3.6 + d.i * 0.3, E.out2)) * 7 + Math.sin(t * 0.5 + d.i) * 0.3 + b * 0.06, d.z); g.rotation.z = Math.sin(t * 0.45 + d.i * 1.3) * 0.2; }
         sway.uPoseT.value = t; fish.material.uniforms.uP.value = seg(t, 2.6, 5, E.out3); fish.visible = t > 2.4;
         for (const l of L) { const a = at(l.i), q = seg(t, a, a + 1, E.out3), b = bms[l.i], done = seg(t, a + 0.96, a + 1.06, E.lin); l.holder.visible = t > a; const y = l.y - (1 - q) * 5 + Math.sin(t * 1.5 + l.i * 0.6) * 0.045, x = l.x + Math.sin((1 - q) * 6 + l.i) * 0.6 * (1 - q); l.holder.position.set(x, y, 0); l.holder.rotation.set(0, (1 - q) * 2.2, (1 - q) * 0.6); const s = 0.55 + 0.45 * q + hit(t, a + 1, 8) * 0.18; l.holder.scale.setScalar(s); b.visible = t > a && done < 1; b.position.set(x, y, 0.1); b.scale.setScalar(Math.max(0.4, l.w * 0.8) * (1 + done * 0.3)); b.material.uniforms.uTime.value = t; }
-        const lv = seg(t, NAME + 1.3, NAME + 1.9, E.outBack); lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv)); num.userData.set(Math.max(1, Math.round(person.level * seg(t, NAME + 1.35, NAME + 2.2, E.out3))));
+        const lv = seg(t, NAME + 1.3, NAME + 1.9, E.outBack); lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv)); lvl.userData.count(seg(t, NAME + 1.35, NAME + 2.2, E.out3));
       },
-      dispose() { num.userData.dispose(); }
+      dispose() { lvl.userData.dispose(); }
     };
   }
 };

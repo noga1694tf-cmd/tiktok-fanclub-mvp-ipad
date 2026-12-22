@@ -435,17 +435,32 @@ const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segme
 export const graphemes = (s) => (segmenter ? Array.from(segmenter.segment(s), (x) => x.segment) : Array.from(s));
 const isEmoji = (g) => /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g);
 
+const CODES = { smile: '😊', happy: '😄', angry: '😠', cry: '😭', embarrassed: '😳', surprised: '😲', wronged: '🥺', shout: '😱', flushed: '😳', yummy: '😋', complacent: '😌', drool: '🤤', scream: '😱', weep: '😭', speechless: '😶', funnyface: '🤪', laughwithtears: '😂', wicked: '😈', facewithrollingeyes: '🙄', sulk: '😒', thinking: '🤔', lovely: '🥰', greedy: '🤑', wow: '🤩', joyful: '😆', hehe: '😏', slap: '👋', tears: '😢', stun: '😵', cute: '🥰', blink: '😉', disdain: '😒', astonish: '😲', rage: '😡', cool: '😎', excited: '🤩', proud: '😤', smileface: '😊', evil: '😈', angel: '😇', laugh: '😂', pride: '😌', nap: '😴', loveface: '😍', awkward: '😅', shock: '😨', heart: '❤️', rose: '🌹', fire: '🔥' };
+/** Deja un texto que se pueda dibujar: sin invisibles ni controles, con los códigos de TikTok hechos emoji y nunca vacío. */
+export function cleanName(raw, fallback = 'MVP') {
+  const s = String(raw ?? '').normalize('NFC').replace(/\[([a-z]+)\]/gi, (m, c) => CODES[c.toLowerCase()] || m).replace(/&(amp|lt|gt|quot|#39);/g, (m, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c])
+    .replace(/[\u2800\u3000\u00a0\t\r\n]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff0-\uffff]/g, '')
+    .replace(/(\p{M}{3})\p{M}+/gu, '$1').replace(/ +/g, ' ').trim();
+  if (!/[\p{L}\p{N}\p{S}\p{P}]/u.test(s)) return fallback;
+  const g = graphemes(s);
+  return g.length > 40 ? g.slice(0, 39).join('').trim() + '…' : s;
+}
+
+/** Reparte un nombre en una o dos líneas parejas sin perder ninguna letra. Corta donde menos se nota: espacio, signo, emoji, mayúscula. */
 export function splitName(name, max = 12) {
-  const clean = String(name || 'MVP').replace(/\s+/g, ' ').trim() || 'MVP';
-  const g = graphemes(clean);
-  if (g.length <= max || !clean.includes(' ')) return [g.slice(0, 22).join('')];
-  const words = clean.split(' ');
-  let best = 1, diff = 1e9;
-  for (let i = 1; i < words.length; i++) {
-    const d = Math.abs(graphemes(words.slice(0, i).join(' ')).length - graphemes(words.slice(i).join(' ')).length);
-    if (d < diff) { diff = d; best = i; }
+  const clean = cleanName(name), g = graphemes(clean), n = g.length;
+  if (n <= max) return [clean];
+  let best = 0, cost = Infinity;
+  for (let i = 1; i < n; i++) {
+    const a = g[i - 1], b = g[i];
+    const ugly = a === ' ' || b === ' ' ? 0 : /[_.\-•·|~]/.test(a) || isEmoji(a) || isEmoji(b) ? 1.5 : /\p{Ll}\p{Lu}|\p{L}\p{N}|\p{N}\p{L}/u.test(a + b) ? 3 : 9;
+    if (ugly === 9 && n <= max * 1.7) continue; // una sola palabra se lee mejor entera y un poco más chica
+    const c = Math.abs(i - n / 2) + ugly;
+    if (c < cost) { cost = c; best = i; }
   }
-  return [words.slice(0, best).join(' '), words.slice(best).join(' ')].map((l) => graphemes(l).slice(0, 18).join(''));
+  // Un trocito suelto en su propia línea se ve peor que todo junto
+  if (!best || (Math.min(best, n - best) < 3 && n <= max * 1.7)) return [clean];
+  return [g.slice(0, best).join('').trim(), g.slice(best).join('').trim()];
 }
 
 function paintGradient(geo, stops, y0, y1) {
@@ -693,7 +708,7 @@ export function addWingBend(m, { hinge = 0.12, half = 0.5, dir = -1, yMin = -9, 
 }
 
 // Número 3D que puede ir contando: counter.set(37)
-export function counter3D({ font, material, size = 1, depth = 0.2, bevel = 0.03, gradient = null, prefix = '' } = {}) {
+export function counter3D({ font, material, size = 1, depth = 0.2, bevel = 0.03, gradient = null, prefix = '', align = 'center' } = {}) {
   const group = new THREE.Group(), k = size / font.data.resolution, cap = size * 0.72, geos = new Map(), slots = [];
   const geoOf = (ch) => {
     if (!geos.has(ch)) {
@@ -705,13 +720,14 @@ export function counter3D({ font, material, size = 1, depth = 0.2, bevel = 0.03,
     }
     return geos.get(ch);
   };
+  const advances = (str) => Array.from(str).map((c) => (c === ' ' ? size * 0.32 : font.data.glyphs[c].ha * k + size * 0.03));
   let last = null;
   const set = (n) => {
     const str = prefix + String(n);
     if (str === last) return;
     last = str;
-    const adv = Array.from(str).map((c) => (c === ' ' ? size * 0.32 : font.data.glyphs[c].ha * k + size * 0.03));
-    let x = -adv.reduce((a, b) => a + b, 0) / 2;
+    const adv = advances(str), all = adv.reduce((a, b) => a + b, 0);
+    let x = align === 'right' ? -all : -all / 2;
     Array.from(str).forEach((c, i) => {
       if (!slots[i]) { slots[i] = new THREE.Mesh(undefined, material); slots[i].castShadow = true; group.add(slots[i]); }
       slots[i].visible = c !== ' ';
@@ -723,6 +739,7 @@ export function counter3D({ font, material, size = 1, depth = 0.2, bevel = 0.03,
   };
   set(0);
   group.userData.set = set;
+  group.userData.width = (n) => advances(prefix + String(n)).reduce((a, b) => a + b, 0);
   group.userData.dispose = () => geos.forEach((g) => g.dispose());
   return group;
 }

@@ -785,6 +785,8 @@ body.fullscreen-pure #voice-toast {
 .mic-ind-label { font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mic-ind-hint { font-size: 11.5px; font-weight: 600; color: #94a3b8; line-height: 1.3; }
 .mic-ind-hint:empty { display: none; }
+body.scene-live .mic-indicator:not(.is-armed) { padding: 12px; border-radius: 50%; }
+body.scene-live .mic-indicator:not(.is-armed) .mic-ind-text { display: none; }
 
 .mic-indicator.is-listening { border-color: rgba(74, 222, 128, 0.55); }
 .mic-indicator.is-listening .mic-ind-dot { background: #22c55e; box-shadow: 0 0 10px #22c55e; animation: micBreath 2.2s ease-in-out infinite; }
@@ -911,7 +913,7 @@ body.mirror-plates .scene-canvas { transform: scaleX(-1); }
 .scene-btn-main { min-width: 124px; }
 @media (max-width: 480px) { .scene-ui-bottom { gap: 6px; flex-wrap: nowrap; padding-left: 8px; padding-right: 8px; } .scene-ui-bottom .scene-btn { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 12px; white-space: nowrap; } }
 .scene-btn-main[aria-pressed="true"] { background: #0f6b55; border-color: #7ee7c7; }
-.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 13px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--border); }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: 13px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--border); }
 .seg-btn { min-height: 44px; padding: 6px 8px; border: 0; border-radius: 10px; background: none; color: #c4c8da; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .seg-btn[aria-pressed="true"] { background: #ffd166; color: #2a1a00; }
 .toggle-line { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; cursor: pointer; }
@@ -925,4 +927,20 @@ body.mirror-plates .scene-canvas { transform: scaleX(-1); }
 .assign-text span { font-size: 12px; color: #b9bdd0; }
 /* Placas de Estudio y Ascensos sobre el escenario del LIVE; los toques siguen llegando al escenario de siempre */
 .live-stage { position: fixed; inset: 0; z-index: 21; background: #000; pointer-events: none; }
+/* Cartel entre puestos del Top 3 (Ascensos) */
+.top-card { --m1: #fff3c4; --m2: #ffc24a; --m3: #a85f0a; --bg: #6b3d08; --ray: rgba(255, 194, 74, 0.2); position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; overflow: hidden; background: radial-gradient(circle at 50% 46%, var(--bg) 0, #0a0608 62%); animation: tc-fade 0.18s ease-out both; }
+.top-card[data-rank="2"] { --m1: #ffffff; --m2: #c3d0e2; --m3: #46597a; --bg: #2d3a52; --ray: rgba(195, 208, 226, 0.17); }
+.top-card[data-rank="3"] { --m1: #ffe6cf; --m2: #e08a4c; --m3: #7c3410; --bg: #50220b; --ray: rgba(224, 138, 76, 0.18); }
+.top-card[hidden] { display: none; }
+.top-card::before { content: ""; position: absolute; inset: -60%; background: repeating-conic-gradient(from 0deg, var(--ray) 0 7deg, transparent 7deg 15deg); -webkit-mask: radial-gradient(circle, #000 0, transparent 58%); mask: radial-gradient(circle, #000 0, transparent 58%); animation: tc-spin 9s linear infinite; }
+.top-card-in { position: relative; display: grid; justify-items: center; line-height: 0.86; text-align: center; font-family: Montserrat, system-ui, sans-serif; font-weight: 900; filter: drop-shadow(0 6px 22px rgba(0, 0, 0, 0.6)); animation: tc-slam 0.42s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+.top-card-in span, .top-card-in strong { background: linear-gradient(180deg, var(--m1) 12%, var(--m2) 52%, var(--m3) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.top-card-in span { font-size: min(13vw, 9vh); letter-spacing: 0.16em; margin-right: -0.16em; padding: 0.08em 0; }
+.top-card-in strong { font-size: min(62vw, 42vh); font-weight: 900; padding: 0.02em 0.06em 0.05em; }
+.top-card-in em { font-style: normal; font-weight: 800; font-size: min(6.4vw, 4.2vh); line-height: 1.1; color: #fff; text-transform: uppercase; letter-spacing: 0.05em; }
+body.mirror-plates .top-card { transform: scaleX(-1); }
+@keyframes tc-fade { from { opacity: 0; } }
+@keyframes tc-spin { to { transform: rotate(1turn); } }
+@keyframes tc-slam { from { transform: scale(2.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .top-card::before, .top-card-in { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .scene-status::before { animation-duration: 3s; } .scene-ui, .scene-canvas { transition: none; } }

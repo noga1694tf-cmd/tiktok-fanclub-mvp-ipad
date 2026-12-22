@@ -1,5 +1,6 @@
 // 3 · DRAGÓN Y LA PERLA — un dragón de jade cruza las nubes desde la luna, da una vuelta frente a la cámara y se enrosca alrededor de la perla con la foto.
-import { THREE, E, seg, hit, lerp, clamp01, motes, burst, glow, shockRing, photoMesh, letters3D, counter3D, splitName, canvasTexture, normalFromHeight, addRim, GLSL_NOISE, M, footShade, addSelf, addFace, addClaw, chain, springy } from '../kit.js';
+import { THREE, E, seg, hit, lerp, clamp01, motes, burst, glow, shockRing, photoMesh, letters3D, splitName, canvasTexture, normalFromHeight, addRim, GLSL_NOISE, M, footShade, addSelf, addFace, addClaw, chain, springy } from '../kit.js';
+import { statRow } from '../top.js';
 import { worldPlate } from '../stage.js';
 
 const PEARL = 1.0, COIL = 4.75, PHOTO = 4.85, NAME = 5.95, ROAR = 5.5;
@@ -111,6 +112,7 @@ export default {
   id: 'dragon', name: 'Dragón y la Perla', tag: 'Vuela desde la luna y se enrosca en tu foto', emoji: '🐉', colors: ['#1fa37c', '#d9a441', '#0b1f4d'],
   fonts: ['PlayfairDisplay'],
   assets: { bg: 'dragon_bg.webp', bgD: ['dragon_bg_d.webp', { data: true }], head: 'dragon_head.glb', claw: 'dragon_claw.glb' },
+  top: { x: -2.35, y: -1.35, z: 2.4, s: 0.86, at: NAME + 0.4, accent: 0x8a0f1c },
   background: 0x02061a, bloom: { strength: 0.22, radius: 0.55, threshold: 1.15 }, look: { shadow: 0x000412, vig: 0.4 },
   build(ctx) {
     const { root, view, assets: A, photo, fonts, person } = ctx, W = view.safeW, k = Math.min(1, W / 7), CY = -0.12;
@@ -235,10 +237,8 @@ export default {
     const nm = M.goldText({ emissive: 0xff5a10, emissiveIntensity: 0 });
     const name = letters3D(splitName(person.name, Math.round(13 * Math.min(1, W / 7.2))), { font: fonts.PlayfairDisplay, material: nm, gradient: ['#0f8a63', '#58d8a5', '#fff0b0', '#ffd36e'], size: 1.4, depth: 0.32, bevel: 0.06, maxW: W * 0.79, maxH: 1.35 });
     name.position.set(0, -2.8, 2); const shade = footShade({ y: -3.5, color: 0x020818, alpha: 0.78 }); root.add(name, shade);
-    const lvl = new THREE.Group(), g3 = M.goldText();
-    const word = letters3D('Nivel', { font: fonts.PlayfairDisplay, material: g3, gradient: ['#e09422', '#fff0b8'], size: 0.5, depth: 0.12, bevel: 0.02, maxW: 1.9, maxH: 0.4, upper: false });
-    const num = counter3D({ font: fonts.PlayfairDisplay, material: g3, gradient: ['#d98b1c', '#ffe39a', '#ffffff'], size: 0.92, depth: 0.22, bevel: 0.04 });
-    word.position.x = -0.72; num.position.x = 0.86; lvl.add(word, num); lvl.position.set(0, -3.8, 2); root.add(lvl);
+    const lvl = statRow(person, { font: fonts.PlayfairDisplay, material: M.goldText(), label: 'Nivel', numX: 0.86, maxW: W * 0.8, word: { gradient: ['#e09422', '#fff0b8'], size: 0.5, depth: 0.12, bevel: 0.02, maxW: 1.9, maxH: 0.4, upper: false }, num: { gradient: ['#d98b1c', '#ffe39a', '#ffffff'], size: 0.92, depth: 0.22, bevel: 0.04 } });
+    lvl.position.set(0, -3.8, 2); root.add(lvl);
 
     const v = new THREE.Vector3(), n = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion(), M4 = new THREE.Matrix4(), Z = new THREE.Vector3(), scl = new THREE.Vector3(), tt = new THREE.Vector3();
     const at = (arr, f, out) => { const i = Math.max(0, Math.min(SAMPLES - 1, Math.floor(f))), r = f - i; return out.copy(arr[i]).lerp(arr[i + 1], Math.max(0, Math.min(1, r))); };
@@ -351,9 +351,9 @@ export default {
         shade.material.uniforms.uAlpha.value = 0.78 * seg(t, NAME - 0.3, NAME + 0.6);
         for (const l of name.userData.letters) { const a0 = NAME + l.i * 0.05, a = seg(t, a0, a0 + 0.55, E.outBack); l.holder.visible = a > 0; l.holder.position.set(l.x, l.y - (1 - a) * 0.7 + Math.sin(t * 1.4 + l.i * 0.6) * 0.02, (1 - a) * 0.8); l.holder.rotation.set((1 - a) * -1.2, 0, 0); l.holder.scale.setScalar(Math.max(0.001, 0.4 + 0.6 * a)); }
         nm.emissiveIntensity = hit(t, NAME + 0.35, 1.3) * 1.5;
-        const lv = seg(t, NAME + 1.1, NAME + 1.7, E.outBack); lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv)); num.userData.set(Math.max(1, Math.round(person.level * seg(t, NAME + 1.15, NAME + 2.1, E.out3))));
+        const lv = seg(t, NAME + 1.1, NAME + 1.7, E.outBack); lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv)); lvl.userData.count(seg(t, NAME + 1.15, NAME + 2.1, E.out3));
       },
-      dispose() { num.userData.dispose(); }
+      dispose() { lvl.userData.dispose(); }
     };
   }
 };

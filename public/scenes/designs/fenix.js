@@ -1,6 +1,7 @@
 // 1 · FÉNIX DEL VOLCÁN — el cráter estalla, el fénix nace del fuego y abre las alas; la foto arde dentro de un corazón de rubí.
-import { THREE, E, seg, hit, lerp, motes, burst, glow, shockRing, flameSheet, heartPoints, gemRing, photoMesh, letters3D, counter3D, splitName, M, footShade, addSelf, addFace } from '../kit.js';
+import { THREE, E, seg, hit, lerp, motes, burst, glow, shockRing, flameSheet, heartPoints, gemRing, photoMesh, letters3D, splitName, M, footShade, addSelf, addFace } from '../kit.js';
 import { FeatherSet, Wing } from '../plumage.js';
+import { statRow } from '../top.js';
 import { worldPlate } from '../stage.js';
 
 const ERUPT = 1.35, OPEN = 3.15, BEAT = 4.0, HEART = 4.25, NAME = 5.9;
@@ -14,6 +15,7 @@ export default {
   id: 'fenix', name: 'Fénix del Volcán', tag: 'Erupción, alas de fuego y corazón de rubí', emoji: '🔥', colors: ['#ff5a1f', '#ffc247', '#5a0b16'],
   fonts: ['Cinzel'],
   assets: { bg: 'fenix_bg.webp', bgD: ['fenix_bg_d.webp', { data: true }], fly: 'fenix_pluma.webp', cov: 'fenix_cobertera.webp', tail: 'fenix_cola.webp', sculpt: 'fenix_talla.webp', body: 'fenix_body.glb' },
+  top: { x: 2.25, y: 2.75, z: 2, s: 0.92, at: NAME + 0.5, accent: 0x7a0612, gain: 0.62 },
   background: 0x0a0203, bloom: { strength: 0.24, radius: 0.5, threshold: 1.1 }, look: { shadow: 0x0a0004, vig: 0.42 },
   build(ctx) {
     const { root, view, assets: A, photo, fonts, person } = ctx, W = view.safeW, k = W / 7.5;
@@ -72,13 +74,11 @@ export default {
     const shade = footShade({ y: -3.5, color: 0x120102, alpha: 0.72 }); root.add(name, sparks, shade);
 
     // Nivel
-    const lvl = new THREE.Group(), goldT = M.goldText({ envMapIntensity: 0.75 });
-    const word = letters3D('NIVEL', { font: fonts.Cinzel, material: goldT, gradient: ['#ff9a2e', '#ffe7ae'], size: 0.5, depth: 0.12, bevel: 0.02, maxW: 2.2, maxH: 0.36 });
-    const num = counter3D({ font: fonts.Cinzel, material: goldT, gradient: ['#ff8a0a', '#ffc930', '#fff1a8'], size: 0.98, depth: 0.26, bevel: 0.045 });
-    word.position.set(-0.78, 0, 0); num.position.set(0.98, 0.02, 0);
+    const lvl = statRow(person, { font: fonts.Cinzel, material: M.goldText({ envMapIntensity: 0.75 }), wordX: -0.78, numX: 0.98, maxW: W * 0.8, word: { gradient: ['#ff9a2e', '#ffe7ae'], size: 0.5, depth: 0.12, bevel: 0.02, maxW: 2.2, maxH: 0.36 }, num: { gradient: ['#ff8a0a', '#ffc930', '#fff1a8'], size: 0.98, depth: 0.26, bevel: 0.045 } });
     const bar = (s) => { const b = new THREE.Mesh(new THREE.ConeGeometry(0.045, 1.5 * k, 4), M.gold()); b.rotation.z = s * Math.PI / 2; b.position.set(s * (2.05 + 0.75 * k), 0, 0); return b; };
     const bl = bar(-1), br = bar(1);
-    lvl.add(word, num, bl, br); lvl.position.set(0, view.h > 11 && L.some((l) => Math.abs(l.y - L[0].y) > 0.2) ? -4.5 : -4.05, 1.7); // en celular hay sitio para separar el nivel de un nombre de dos líneas
+    if (!person.top) lvl.add(bl, br);
+    lvl.position.set(0, view.h > 11 && L.some((l) => Math.abs(l.y - L[0].y) > 0.2) ? -4.5 : -4.05, 1.7); // en celular hay sitio para separar el nivel de un nombre de dos líneas
     root.add(lvl);
 
     // Postura completa del ave en el segundo t. Los tres huesos repiten el mismo aleteo con retraso: el ala se mueve como un látigo
@@ -154,10 +154,10 @@ export default {
           rig.shake += hit(t, land, 10) * 0.16;
         }
         const lv = seg(t, NAME + 1.1, NAME + 1.75, E.outBack);
-        lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv)); num.userData.set(Math.max(1, Math.round(person.level * seg(t, NAME + 1.15, NAME + 2.1, E.out3))));
+        lvl.visible = lv > 0; lvl.scale.setScalar(Math.max(0.001, lv)); lvl.userData.count(seg(t, NAME + 1.15, NAME + 2.1, E.out3));
         bl.scale.y = br.scale.y = seg(t, NAME + 1.5, NAME + 2.1, E.out3) || 0.001;
       },
-      dispose() { num.userData.dispose(); }
+      dispose() { lvl.userData.dispose(); }
     };
   }
 };

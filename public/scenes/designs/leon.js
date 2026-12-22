@@ -1,5 +1,6 @@
 // 2 · LEÓN GUARDIÁN — una estatua de piedra despierta: la luz la convierte en oro, rompe la roca, abre las alas y ruge con la foto en su escudo.
-import { THREE, E, seg, hit, lerp, motes, burst, flakes, glow, shockRing, lightShafts, photoMesh, letters3D, counter3D, splitName, gemRing, circlePoints, canvasTexture, M, addMagic, addWingBend, goldify, addFace, springy, drift, breathe, glance } from '../kit.js';
+import { THREE, E, seg, hit, lerp, motes, burst, flakes, glow, shockRing, lightShafts, photoMesh, letters3D, splitName, gemRing, circlePoints, canvasTexture, M, addMagic, addWingBend, goldify, addFace, springy, drift, breathe, glance } from '../kit.js';
+import { statRow } from '../top.js';
 import { worldPlate } from '../stage.js';
 
 const WAKE = 1.6, BREAK = 3.5, PHOTO = 4.6, NAME = 5.7;
@@ -26,6 +27,7 @@ export default {
   id: 'leon', name: 'León Guardián', tag: 'La estatua despierta: de piedra a oro vivo', emoji: '🦁', colors: ['#f6b93b', '#7a1420', '#1a1208'],
   fonts: ['Cinzel'],
   assets: { bg: 'leon_bg.webp', bgD: ['leon_bg_d.webp', { data: true }], lion: 'leon.glb' },
+  top: { x: 2.3, y: -0.85, z: 2.2, s: 0.92, at: NAME + 0.3, accent: 0x5a0d14, gain: 0.7 },
   background: 0x080503, bloom: { strength: 0.24, radius: 0.5, threshold: 1.1 }, look: { shadow: 0x060300, vig: 0.45 },
   build(ctx) {
     const { root, view, assets: A, photo, fonts, person } = ctx, W = view.safeW, S = Math.min(7.2, W * 0.95), FY = -2.1;
@@ -81,10 +83,8 @@ export default {
     root.add(ped);
     const name = letters3D(splitName(person.name, Math.round(13 * Math.min(1, W / 7.2))), { font: fonts.Cinzel, material: M.goldText({ emissive: 0xffa030, emissiveIntensity: 0 }), gradient: ['#d98b1c', '#ffd672', '#fff3c9'], size: 1.4, depth: 0.34, bevel: 0.055, maxW: W * 0.76, maxH: 0.98 });
     name.position.set(0, FY - 0.69, f1 + 0.12);
-    const lvl = new THREE.Group(), g2 = M.goldText();
-    const word = letters3D('NIVEL', { font: fonts.Cinzel, material: g2, gradient: ['#d98b1c', '#ffe09a'], size: 0.5, depth: 0.12, bevel: 0.02, maxW: 2.1, maxH: 0.32 });
-    const num = counter3D({ font: fonts.Cinzel, material: g2, gradient: ['#e09422', '#ffdb80', '#fff4cf'], size: 0.8, depth: 0.2, bevel: 0.035 });
-    word.position.x = -0.68; num.position.x = 0.92; lvl.add(word, num); lvl.position.set(0, FY - 1.84, f2 + 0.1);
+    const lvl = statRow(person, { font: fonts.Cinzel, material: M.goldText(), wordX: -0.68, numX: 0.92, maxW: W * 0.8, word: { gradient: ['#d98b1c', '#ffe09a'], size: 0.5, depth: 0.12, bevel: 0.02, maxW: 2.1, maxH: 0.32 }, num: { gradient: ['#e09422', '#ffdb80', '#fff4cf'], size: 0.8, depth: 0.2, bevel: 0.035 } });
+    lvl.position.set(0, FY - 1.84, f2 + 0.1);
     root.add(name, lvl);
 
     const dust = motes({ count: 170, box: [12, 12, 9], vel: [0.05, 0.16, 0], size: [0.03, 0.1], colors: [0xffdf9a, 0xffc060], gain: 1.5, shape: 'dot', sway: 0.5 });
@@ -125,10 +125,10 @@ export default {
         const n = seg(t, NAME, NAME + 0.8, E.out3);
         name.visible = t > NAME; name.userData.letters.forEach((l) => { const k = seg(t, NAME + l.i * 0.045, NAME + 0.55 + l.i * 0.045, E.outBack); l.holder.scale.set(1, Math.max(0.001, k), 1); l.holder.position.z = (1 - k) * -0.4; });
         name.userData.material.emissiveIntensity = hit(t, NAME + 0.5, 1.4) * 1.5 + 0.06;
-        lvl.visible = t > NAME + 0.75; lvl.scale.setScalar(Math.max(0.001, seg(t, NAME + 0.75, NAME + 1.25, E.outBack))); num.userData.set(Math.max(1, Math.round(person.level * seg(t, NAME + 0.8, NAME + 1.8, E.out3))));
+        lvl.visible = t > NAME + 0.75; lvl.scale.setScalar(Math.max(0.001, seg(t, NAME + 0.75, NAME + 1.25, E.outBack))); lvl.userData.count(seg(t, NAME + 0.8, NAME + 1.8, E.out3));
         conf.material.uniforms.uAlpha.value = seg(t, NAME + 0.5, NAME + 1.6); goldEdge.emissiveIntensity = n * 0;
       },
-      dispose() { num.userData.dispose(); }
+      dispose() { lvl.userData.dispose(); }
     };
   }
 };

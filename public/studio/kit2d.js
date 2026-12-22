@@ -3,7 +3,8 @@
 //  · trazos que se pintan solos en el orden real de la mano                                    → StrokeMap + cel({ reveal })
 //  · capas a distinta profundidad (cámara multiplano)                                          → cel({ z })
 //  · dibujos clave que se doblan como marioneta                                                → warp()
-import { THREE, E, seg, hit, lerp, clamp01, seeded, GLSL_NOISE, graphemes } from '../scenes/kit.js';
+import { cleanName, THREE, E, seg, hit, lerp, clamp01, seeded, GLSL_NOISE, graphemes } from '../scenes/kit.js';
+export { cleanName };
 
 export { THREE, E, seg, hit, lerp, clamp01, seeded, GLSL_NOISE, graphemes };
 export const TAU = Math.PI * 2;
@@ -92,16 +93,6 @@ function glyphPath(gl) {
 const isEmoji = (g) => /\p{Emoji_Presentation}|\p{Regional_Indicator}|\ufe0f|\u20e3/u.test(g) && !/^[\d#*]$/.test(g);
 const SHAPED = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u0900-\u0dff\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]/; // alfabetos cuyas letras se unen: la palabra va entera
 const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
-const CODES = { smile: '😊', happy: '😄', angry: '😠', cry: '😭', embarrassed: '😳', surprised: '😲', wronged: '🥺', shout: '😱', flushed: '😳', yummy: '😋', complacent: '😌', drool: '🤤', scream: '😱', weep: '😭', speechless: '😶', funnyface: '🤪', laughwithtears: '😂', wicked: '😈', facewithrollingeyes: '🙄', sulk: '😒', thinking: '🤔', lovely: '🥰', greedy: '🤑', wow: '🤩', joyful: '😆', hehe: '😏', slap: '👋', tears: '😢', stun: '😵', cute: '🥰', blink: '😉', disdain: '😒', astonish: '😲', rage: '😡', cool: '😎', excited: '🤩', proud: '😤', smileface: '😊', evil: '😈', angel: '😇', laugh: '😂', pride: '😌', nap: '😴', loveface: '😍', awkward: '😅', shock: '😨', heart: '❤️', rose: '🌹', fire: '🔥' };
-/** Deja un texto que se pueda dibujar: sin invisibles ni controles, con los códigos de TikTok hechos emoji y nunca vacío. */
-export function cleanName(raw, fallback = 'MVP') {
-  const s = String(raw ?? '').normalize('NFC').replace(/\[([a-z]+)\]/gi, (m, c) => CODES[c.toLowerCase()] || m).replace(/&(amp|lt|gt|quot|#39);/g, (m, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c])
-    .replace(/[\u2800\u3000\u00a0\t\r\n]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff0-\uffff]/g, '')
-    .replace(/(\p{M}{3})\p{M}+/gu, '$1').replace(/ +/g, ' ').trim();
-  if (!/[\p{L}\p{N}\p{S}\p{P}]/u.test(s)) return fallback;
-  const g = graphemes(s);
-  return g.length > 40 ? g.slice(0, 39).join('').trim() + '…' : s;
-}
 let probe = null;
 const SYS = 'system-ui, "Segoe UI", "Apple Color Emoji", "Segoe UI Emoji", "Noto Sans", sans-serif', EM = 0.82;
 

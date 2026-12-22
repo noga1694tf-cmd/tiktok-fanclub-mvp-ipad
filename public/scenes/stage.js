@@ -1,11 +1,13 @@
 // Escenario de las Escenas MVP: un lienzo propio (independiente del de placas) que carga un diseño, lo reproduce y lo limpia al salir.
-import { THREE, clamp01, lerp, seeded, disposeTree, GLSL_NOISE } from './kit.js';
+import { THREE, clamp01, lerp, seeded, disposeTree, cleanName, GLSL_NOISE } from './kit.js';
 import { GLTFLoader } from '/vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { FontLoader } from '/vendor/three/examples/jsm/loaders/FontLoader.js';
 import { EffectComposer } from '/vendor/three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '/vendor/three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from '/vendor/three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '/vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { rankEmblem } from './top.js';
+import { topInfo } from './topInfo.js';
 import { loadTrack, syncTrack, stopTrack, trackTime } from './audio.js';
 
 const ASSETS = '/scenes/assets/';
@@ -171,6 +173,16 @@ export class SceneStage {
     return out;
   }
 
+  // Deja listo lo que viene (fuentes, foto, archivos y música) sin tocar lo que hay en pantalla
+  async preload(def, person) {
+    await Promise.all([
+      ...['Montserrat', ...(def.fonts || [])].map((f) => this.font(f)),
+      this.photo(person),
+      this.soundOn() ? loadTrack(def.id) : null,
+      ...Object.values(def.assets || {}).map((f) => fetch(ASSETS + (Array.isArray(f) ? f[0] : f)).then((r) => r.blob()))
+    ]);
+  }
+
   // Reflejos: esfera pintada con el propio mundo + paneles de luz de estudio
   envFrom({ texture = null, base = 0x101018, gain = 1, lights = [] }) {
     const s = new THREE.Scene();
@@ -274,7 +286,7 @@ export class SceneStage {
     const fonts = Object.fromEntries(fontNames.map((n, i) => [n, fontList[i]]));
     const ctx = {
       stage: this, scene: this.scene, root, view, photo, fonts, assets: Object.fromEntries(assets), rnd: seeded(41),
-      person: { ...person, name: String(person.nickname || person.username || 'MVP'), level }, renderer: this.renderer, camera: this.camera, D: view.dist,
+      person: { ...person, name: cleanName(person.nickname, cleanName(person.username)), level, top: topInfo(person) }, renderer: this.renderer, camera: this.camera, D: view.dist,
       fx: this.finish.uniforms, bloom: this.bloom, env: (o) => { const t = this.envFrom(o); this.scene.environment = t; return t; }
     };
     this.scene.background = new THREE.Color(def.background ?? 0x000000);
@@ -287,6 +299,7 @@ export class SceneStage {
     this.applySize(view);
     a.ready = false;
     a.run = def.build(ctx);
+    a.emblem = ctx.person.top && def.top ? rankEmblem(ctx, def.top) : null; // puesto en el Top 3 del LIVE
     a.timed = [];
     root.traverse((o) => { for (const m of [].concat(o.material || [])) if (m.uniforms && (m.uniforms.uTime || m.uniforms.uPx)) a.timed.push(m.uniforms); });
     // Preparar todos los materiales antes de empezar: así no hay tirones a mitad de la animación
@@ -315,6 +328,7 @@ export class SceneStage {
     u.uFlash.value = 0;
     const rig = { x: 0, y: 0, z: 0, lx: 0, ly: 0, roll: 0, shake: 0 };
     a.run.update(t, rig, dt);
+    a.emblem?.(t);
     const total = a.opts.hold || 0;
     u.uFade.value = Math.max(1 - clamp01(t / 0.35), total ? clamp01((t - total + 0.55) / 0.55) : 0);
     const s = rig.shake;

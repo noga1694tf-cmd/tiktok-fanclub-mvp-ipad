@@ -5,6 +5,8 @@ import { TechnoRavePlayer } from './raveAudio.js';
 import { initPlates, initLevelScenes } from './mvpScenes.js';
 import { createLiveStage } from './studio/live.js';
 import { personKey } from './studio/handles.js';
+import { SCENES } from './scenes/catalog.js';
+import { topName } from './scenes/topInfo.js';
 import { unlockSceneAudio } from './scenes/audio.js';
 
 const socket = io();
@@ -86,6 +88,7 @@ let config = {
   autoReloadOnUpdate: false,
   autoBattleTop3: true,
   top3DisplayStyle: 'podium',
+  topSceneLend: true,
   enableDonorsRanking: true,
   enableTapTapRanking: true,
   enableChatRanking: true,
@@ -239,7 +242,7 @@ function updateStageBanners(person, mode) {
   if (mode === 'podium') {
     banner.textContent = person.bannerText || '👑 PODIO TOP 3 EN VIVO 👑';
     banner.classList.add('is-levelup');
-    $('mode-chip').textContent = `🏛️ PODIO TOP 3 · ${(person.category || 'LIVE').toUpperCase()}`;
+    $('mode-chip').textContent = `🏛️ PODIO TOP 3 · ${topName(person.category)}`;
     $('mode-chip').classList.add('is-interrupt');
     if (person.footerText) {
       prev.hidden = false;
@@ -255,7 +258,7 @@ function updateStageBanners(person, mode) {
   if (mode === 'ranking') {
     banner.textContent = person.bannerText || `👑 TOP ${person.badgeText || '#1'} EN VIVO 👑`;
     banner.classList.add('is-levelup');
-    $('mode-chip').textContent = `${person.badgeText || '#1'} · ${(person.category || 'LIVE').toUpperCase()}`;
+    $('mode-chip').textContent = `${person.badgeText || '#1'} · ${topName(person.category)}`;
     $('mode-chip').classList.add('is-interrupt');
     if (person.footerText) {
       prev.hidden = false;
@@ -314,6 +317,30 @@ function updateStageBanners(person, mode) {
 const studioPlatesOn = () => config.mvpShowcaseStyle === 'studio' && !config.technoMode;
 const STUDIO_WATCHDOG_MS = 60000; // si una placa nunca avisa que terminó, se pasa a la siguiente
 const LEVEL_SCENE_SECONDS = 12;
+// En un Top 3 los puestos #3 y #2 pasan un poco antes para que el conjunto no se haga largo
+const topSceneSeconds = (rank) => (Number(rank) === 1 ? LEVEL_SCENE_SECONDS : 10);
+// Podio de trofeos, placas una por una o Ascensos (en Modo Tecno manda el escenario 3D, como en el mostrador)
+const topStyle = () => (config.top3DisplayStyle === 'scenes' && !config.technoMode ? 'scenes' : config.top3DisplayStyle === 'sequence' ? 'sequence' : 'podium');
+
+// Cada quien sale con su Ascenso; a quien no tiene se le presta uno que no se repita en ese top (o sale su placa, según el Studio)
+let topSceneBag = [];
+function assignTopScenes(items) {
+  const own = config.levelScenes || {}, ids = SCENES.map((s) => s.id);
+  const used = new Set(items.map((it) => own[personKey(it)]).filter(Boolean));
+  return items.map((it) => {
+    let sceneId = own[personKey(it)] || '';
+    if (!ids.includes(sceneId)) {
+      sceneId = '';
+      if (config.topSceneLend !== false) {
+        if (!topSceneBag.some((id) => !used.has(id))) topSceneBag = [...ids].sort(() => Math.random() - 0.5);
+        sceneId = topSceneBag.find((id) => !used.has(id)) || ids[0];
+        topSceneBag = topSceneBag.filter((id) => id !== sceneId);
+        used.add(sceneId);
+      }
+    }
+    return { ...it, sceneId };
+  });
+}
 
 const liveStage = createLiveStage({
   getConfig: () => config,
@@ -495,18 +522,24 @@ async function playNextLevelUp() {
   interruptTimer = setTimeout(() => playNextLevelUp(), displayMs + SHOWCASE_LOAD_TIMEOUT_MS);
 
   // Ascenso Legendario: si esta persona tiene su propia escena 3D, sale esa en vez de la animación normal
-  const sceneId = currentMode === 'levelup' && !config.technoMode && !String(event.source || '').startsWith('simulador:') ? (config.levelScenes || {})[personKey(event)] : '';
+  const isTop = currentMode === 'ranking';
+  const sceneId = isTop ? event.sceneId
+    : currentMode === 'levelup' && !config.technoMode && !String(event.source || '').startsWith('simulador:') ? (config.levelScenes || {})[personKey(event)] : '';
   if (sceneId) {
+    const seconds = isTop ? topSceneSeconds(event.rank) : LEVEL_SCENE_SECONDS;
     clearTimeout(interruptTimer);
-    interruptTimer = setTimeout(() => playNextLevelUp(), LEVEL_SCENE_SECONDS * 1000 + SHOWCASE_LOAD_TIMEOUT_MS);
+    interruptTimer = setTimeout(() => playNextLevelUp(), seconds * 1000 + SHOWCASE_LOAD_TIMEOUT_MS);
     updateStageBanners(event, currentMode);
-    const ok = await Promise.race([liveStage.playScene(sceneId, event, { hold: LEVEL_SCENE_SECONDS }), new Promise((r) => setTimeout(() => r(false), SHOWCASE_LOAD_TIMEOUT_MS))]);
+    if (isTop) { engine.paused = true; $('stage-overlay').style.opacity = '0'; } // el cartel del puesto ya tapa la pantalla
+    const ok = await Promise.race([liveStage.playScene(sceneId, event, { hold: seconds }), new Promise((r) => setTimeout(() => r(false), SHOWCASE_LOAD_TIMEOUT_MS))]);
     if (token !== showcasePlayToken) return;
     if (ok) {
       engine.paused = true;
       $('stage-overlay').style.opacity = '0';
       clearTimeout(interruptTimer);
-      interruptTimer = setTimeout(() => playNextLevelUp(), LEVEL_SCENE_SECONDS * 1000);
+      interruptTimer = setTimeout(() => playNextLevelUp(), seconds * 1000);
+      const next = levelUpQueue[0];
+      if (next?.isRankingItem && next.sceneId) setTimeout(() => { if (token === showcasePlayToken) liveStage.preloadScene(next.sceneId, next); }, 2500);
       return;
     }
   }
@@ -663,7 +696,7 @@ function playLiveSequence(seqPayload) {
   }
 
   // Por defecto para Top 2 / Top 3 -> Podio Real 3D de 3 pilares + corona flotante!
-  const style = config.top3DisplayStyle || 'podium';
+  const style = topStyle();
   if (seqPayload.items.length >= 2 && style === 'podium') {
     playRoyalPodiumSequence(seqPayload);
     return;
@@ -671,7 +704,8 @@ function playLiveSequence(seqPayload) {
 
   engine.hideRoyalPodium();
   const seqCategory = String(seqPayload.category || '').toLowerCase();
-  const tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true, rankingCategory: seqCategory }));
+  let tagged = seqPayload.items.map((item) => ({ ...item, isRankingItem: true, rankingCategory: seqCategory }));
+  if (style === 'scenes') tagged = assignTopScenes(tagged);
   // Insertar al frente de la cola para iniciar inmediatamente en orden #3 -> #2 -> #1
   levelUpQueue.unshift(...tagged);
   updateQueueChip();
@@ -694,6 +728,7 @@ function enqueueSubscriberAlert(subEvent) {
 }
 
 function returnImmediatelyToClub() {
+  showcasePlayToken++; // lo que todavía estuviera cargando ya no debe salir
   if (interruptTimer) {
     clearTimeout(interruptTimer);
     interruptTimer = null;
@@ -967,7 +1002,7 @@ function applyConfig(nextCfg) {
   if ($('cfg-mirror-plates')) $('cfg-mirror-plates').checked = Boolean(config.mirrorPlates);
   if ($('cfg-auto-reload')) $('cfg-auto-reload').checked = Boolean(config.autoReloadOnUpdate);
   if ($('cfg-auto-battle')) $('cfg-auto-battle').checked = config.autoBattleTop3 !== false;
-  if ($('cfg-top3-style')) $('cfg-top3-style').value = config.top3DisplayStyle === 'sequence' ? 'sequence' : 'podium';
+  if ($('cfg-top3-style')) $('cfg-top3-style').value = ['sequence', 'scenes'].includes(config.top3DisplayStyle) ? config.top3DisplayStyle : 'podium';
   if ($('cfg-enable-donors')) $('cfg-enable-donors').checked = config.enableDonorsRanking !== false;
   if ($('cfg-enable-taptap')) $('cfg-enable-taptap').checked = config.enableTapTapRanking !== false;
   if ($('cfg-enable-chat')) $('cfg-enable-chat').checked = config.enableChatRanking !== false;
@@ -1585,6 +1620,8 @@ const galleryOptions = {
   getConfig: () => config,
   patchConfig,
   isSoundOn: () => Boolean(config.soundEnabled),
+  tryTop: () => triggerLiveRanking('battle', { count: 3, simulate: true }),
+  syncStudio: () => { if ($('cfg-top3-style')) $('cfg-top3-style').value = config.top3DisplayStyle; },
   onOpen: () => { localUnlocked = true; sound.unlock(); requestWakeLock(); engine.paused = true; liveStage.freeze(true); },
   onClose: () => { liveStage.freeze(false); if (!liveStage.mode) { engine.paused = false; engine.resize(); } }
 };
@@ -2431,8 +2468,9 @@ if ($('cfg-live-dur')) {
 }
 if ($('cfg-top3-style')) {
   $('cfg-top3-style').addEventListener('change', (e) => {
-    const val = e.target.value === 'sequence' ? 'sequence' : 'podium';
-    patchConfig({ top3DisplayStyle: val });
+    config.top3DisplayStyle = e.target.value;
+    patchConfig({ top3DisplayStyle: e.target.value });
+    refreshGalleries();
   });
 }
 

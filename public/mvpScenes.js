@@ -1,6 +1,6 @@
 // Galerías del Studio con los diseños animados y su reproductor a pantalla completa:
 //  · Placas MVP            -> las Placas de Estudio que se turnan en el mostrador (/studio)
-//  · Ascensos Legendarios  -> escenas 3D para la subida de nivel de personas elegidas (/scenes)
+//  · Ascensos Legendarios  -> escenas 3D para la subida de nivel de personas elegidas y para el Top 3 del LIVE (/scenes)
 // Los diseños solo se descargan al abrir uno, para no hacer pesada la página.
 import { SCENES } from './scenes/catalog.js';
 import { PLATES } from './studio/catalog.js';
@@ -241,10 +241,10 @@ export function initPlates({ panel, getMvps, getConfig, patchConfig, isSoundOn, 
   return { open: gallery.open, close: gallery.close, refresh, get isOpen() { return gallery.isOpen; } };
 }
 
-/** Pestaña Ascensos Legendarios: una escena 3D propia para la subida de nivel de quien se elija. */
-export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoundOn, onOpen, onClose }) {
+/** Pestaña Ascensos Legendarios: una escena 3D propia para la subida de nivel de quien se elija, y para el Top 3. */
+export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoundOn, tryTop, syncStudio, onOpen, onClose }) {
   const map = () => getConfig().levelScenes || {};
-  const head = box('Ascensos Legendarios', 'Dale a una persona especial su propia animación en 3D. La próxima vez que suba de nivel en tu LIVE sale la suya; los demás siguen con la animación normal.');
+  const head = box('Ascensos Legendarios', 'Dale a una persona especial su propia animación en 3D. Sale cuando sube de nivel en tu LIVE y, si arriba eliges «Ascensos», también cuando queda en un top. Los demás suben de nivel con la animación normal.');
   const picker = personPicker({ getMvps, label: '¿Para quién?', extra: 'Escribir otro @usuario…', onChange: () => refresh() });
   const other = el('input', 'input', { type: 'text', placeholder: '@usuario de TikTok', autocomplete: 'off', id: 'level-scene-user' });
   other.setAttribute('aria-label', 'Usuario de TikTok');
@@ -253,11 +253,36 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
   other.addEventListener('input', () => refresh());
   const state = el('p', 'small-note');
   state.setAttribute('role', 'status');
-  head.append(picker.wrap, other, state);
+  // La muestra se puede ver como subida de nivel o como saldría en un top, con puesto y puntos
+  const as = el('select', 'input', { id: 'level-scene-as' });
+  as.append(...[['', 'Subida de nivel'], ['1', 'Top 1 de la batalla'], ['2', 'Top 2 de la batalla'], ['3', 'Top 3 de la batalla']].map(([value, textContent]) => el('option', '', { value, textContent })));
+  head.append(picker.wrap, other, el('label', 'field-label', { textContent: 'Ver la muestra como', htmlFor: as.id }), as, state);
+
+  // Qué sale en el Top 3 del LIVE
+  const topBox = box('¿Qué sale en el Top 3 y el MVP de la batalla?', 'También vale para los tops de donadores, Tap Tap y chat.');
+  const topSeg = el('div', 'seg');
+  topSeg.setAttribute('role', 'group');
+  topSeg.setAttribute('aria-label', 'Qué sale en el Top 3');
+  const save = (partial) => { Object.assign(getConfig(), partial); refresh(); syncStudio?.(); patchConfig(partial); };
+  const styles = [['podium', 'Podio de trofeos'], ['sequence', 'Placas'], ['scenes', 'Ascensos']].map(([v, t]) => {
+    const b = el('button', 'seg-btn', { type: 'button', textContent: t });
+    b.addEventListener('click', () => save({ top3DisplayStyle: v }));
+    topSeg.append(b);
+    return [v, b];
+  });
+  const topNote = el('p', 'small-note');
+  topNote.setAttribute('role', 'status');
+  const lendRow = el('label', 'toggle-line'), lendIn = el('input', '', { type: 'checkbox' });
+  lendRow.append(lendIn, 'Prestarle uno a quien no tenga ascenso propio');
+  lendIn.addEventListener('change', () => save({ topSceneLend: lendIn.checked }));
+  const tryBtn = el('button', 'btn btn-ghost btn-sm', { type: 'button', textContent: '▶ Probar un Top 3 de ejemplo en la pantalla' });
+  tryBtn.addEventListener('click', () => tryTop?.());
+  topBox.append(topSeg, topNote, lendRow, tryBtn);
 
   const typed = () => other.value.trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32);
   const user = () => (picker.other ? typed() : personKey(picker.person()));
-  const person = () => (picker.other ? { ...DEMO, nickname: typed() || DEMO.nickname, username: typed() || DEMO.username, avatarUrl: typed() ? '' : DEMO.avatarUrl, level: picker.person().level } : picker.person());
+  const asTop = (p) => (as.value ? { ...p, isRankingItem: true, rankingCategory: 'battle', rank: Number(as.value), score: [24800, 15300, 9450][as.value - 1] } : p);
+  const person = () => asTop(picker.other ? { ...DEMO, nickname: typed() || DEMO.nickname, username: typed() || DEMO.username, avatarUrl: typed() ? '' : DEMO.avatarUrl, level: picker.person().level } : picker.person());
   const shown = () => (picker.other ? (typed() ? `@${typed()}` : '') : picker.person().nickname || picker.person().username);
 
   function assign(u, design) {
@@ -285,12 +310,19 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
 
   const listBox = box('Personas con ascenso propio'), rows = el('div', 'assign-list');
   listBox.append(rows);
-  panel.append(head, gallery.grid, listBox);
+  panel.append(topBox, head, gallery.grid, listBox);
 
   function refresh() {
     picker.refresh();
     other.hidden = !picker.other;
     const u = user(), mine = nameOf(SCENES, map()[u]);
+    const cfg = getConfig(), style = ['sequence', 'scenes'].includes(cfg.top3DisplayStyle) ? cfg.top3DisplayStyle : 'podium', lend = cfg.topSceneLend !== false;
+    for (const [v, b] of styles) b.setAttribute('aria-pressed', String(v === style));
+    lendIn.checked = lend;
+    lendRow.hidden = style !== 'scenes';
+    topNote.textContent = style === 'podium' ? 'Salen los tres juntos en el podio 3D de oro, plata y bronce.'
+      : style === 'sequence' ? 'Sale la placa de cada puesto, una por una: 3, 2 y 1.'
+        : `Sale el Ascenso de cada puesto (3, 2 y 1) con su emblema y sus puntos. ${lend ? 'Quien no tenga uno propio recibe uno prestado, sin repetir.' : 'Quien no tenga uno propio sale con su placa.'} Los tres duran unos 37 segundos.`;
     state.textContent = !u ? 'Escribe su @usuario y luego toca «Asignar» en la animación que quieras.' : mine ? `${shown()} tiene «${mine}». Toca otra para cambiarla, o la misma para quitarla.` : `${shown()} usa la animación normal. Toca «Asignar» en la que quieras darle.`;
     const known = new Map((getMvps() || []).map((m) => [personKey(m), m.nickname || m.username]));
     const entries = Object.entries(map()).filter(([, id]) => nameOf(SCENES, id));

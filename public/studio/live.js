@@ -1,10 +1,12 @@
-// Pantalla del LIVE: pone las Placas de Estudio en el mostrador y los Ascensos Legendarios cuando alguien sube de nivel.
+// Pantalla del LIVE: pone las Placas de Estudio en el mostrador y los Ascensos Legendarios cuando alguien sube de nivel o sale en un top.
 // Va encima del lienzo 3D de siempre. Si algo falla devuelve false y la página sigue con la placa clásica.
 import { PLATE_IDS } from './catalog.js';
 import { personKey } from './handles.js';
+import { topInfo } from '../scenes/topInfo.js';
 
 const PREPARE_AT = 4.6;        // segundo en el que se prepara la siguiente (la imagen ya está tranquila)
 const RELEASE_SCENE_MS = 15000;
+const CARD_MS = 1300;          // cartel «TOP 3» entre un puesto y otro: da suspenso y tapa la carga
 const el = (tag, cls) => Object.assign(document.createElement(tag), { className: cls });
 
 // Diseños que se turnan: los elegidos en el Studio, o todos si no se eligió ninguno
@@ -17,6 +19,11 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
   const box = el('div', 'live-stage');
   box.hidden = true;
   document.body.append(box);
+  const card = el('div', 'top-card'), cardIn = el('div', 'top-card-in'), cardTop = el('span'), cardNum = el('strong'), cardWhat = el('em');
+  card.hidden = true;
+  cardIn.append(cardTop, cardNum, cardWhat);
+  card.append(cardIn);
+  box.append(card);
 
   let plates = null, plateMod = null, scenes = null, sceneMod = null;
   let mode = null;          // 'plate' | 'scene' | null
@@ -44,7 +51,20 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
     box.append(c);
     return c;
   }
-  const front = (stage) => { for (const s of [plates, scenes]) if (s) s.canvas.style.visibility = s === stage ? 'visible' : 'hidden'; box.hidden = !stage; };
+  // Con un Ascenso en pantalla el aviso del micrófono se encoge para no tapar el nombre ni los puntos
+  const sceneLive = (on) => document.body.classList.toggle('scene-live', on);
+  const front = (stage) => { for (const s of [plates, scenes]) if (s) s.canvas.style.visibility = s === stage ? 'visible' : 'hidden'; card.hidden = true; box.hidden = !stage; sceneLive(Boolean(stage) && stage === scenes); };
+  function showCard(top) {
+    card.dataset.rank = top.rank;
+    cardTop.textContent = 'TOP';
+    cardNum.textContent = top.rank;
+    cardWhat.textContent = top.title;
+    card.hidden = true;
+    void card.offsetWidth; // reinicia la animación del cartel
+    card.hidden = false;
+    box.hidden = false;
+    sceneLive(true);
+  }
 
   function dropPlates() {
     clearTimeout(prepTimer);
@@ -116,11 +136,13 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
   }
 
   // Ascenso Legendario: la escena 3D asignada a esa persona. La placa que haya en pantalla sigue hasta que está lista.
+  // En un top sale antes el cartel con el puesto, y la escena se arma detrás de él.
   async function playScene(id, person, { hold = 12 } = {}) {
-    const mine = ++ticket;
+    const mine = ++ticket, top = topInfo(person), since = performance.now();
     clearTimeout(prepTimer);
     clearTimeout(releaseTimer);
     upcoming = null;
+    if (top) { plates?.stop(); mode = 'scene'; showCard(top); }
     try {
       if (!sceneMod) sceneMod = await import('../scenes/index.js');
       const def = await sceneMod.loadScene(id);
@@ -130,9 +152,11 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
         scenes = new sceneMod.SceneStage(c);
         scenes.soundOn = () => isSoundOn();
       }
-      const ok = await scenes.play(def, person, { hold });
+      const ok = await scenes.play(def, person, { hold, paused: Boolean(top) });
+      if (top && ok && mine === ticket) await new Promise((r) => setTimeout(r, Math.max(0, CARD_MS - (performance.now() - since))));
       if (mine !== ticket) { if (mode !== 'scene') scenes?.stop(); return null; }
-      if (!ok) return null;
+      if (!ok) { if (top) card.hidden = true; return null; }
+      if (top) scenes.resume();
       mode = 'scene';
       front(scenes);
       plates?.stop();
@@ -141,6 +165,14 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
       console.warn('[Ascensos] No se pudo mostrar', id, err);
       return mine === ticket ? false : null;
     }
+  }
+
+  // Va bajando lo del siguiente puesto mientras se ve el actual, para que entre sin espera
+  async function preloadScene(id, person) {
+    try {
+      const st = scenes, def = await sceneMod.loadScene(id);
+      if (st && st === scenes) await st.preload(def, person);
+    } catch { /* se vuelve a intentar al mostrarla */ }
   }
 
   function hide() {
@@ -157,7 +189,7 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
   }
 
   return {
-    showPlate, playScene, hide,
+    showPlate, playScene, preloadScene, hide,
     get mode() { return mode; },
     get plateId() { return mode === 'plate' ? lastId : ''; },
     // Cambió la lista, una foto o los diseños elegidos: lo que estaba preparado ya no sirve

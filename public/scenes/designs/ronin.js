@@ -82,17 +82,19 @@ export default {
         float halo=texture2D(uMap,vUv+vec2(.004,-.008)).r;float a=smoothstep(.35,.62,s)*w*(1.-dry*.78);float sh=smoothstep(.3,.7,halo)*w*(1.-dry*.6);vec3 c=mix(vec3(.62,.02,.07),vec3(.018,.015,.02),a);gl_FragColor=vec4(c,max(a,sh*.95));if(gl_FragColor.a<.01)discard;}`
     }), name = new THREE.Mesh(new THREE.PlaneGeometry(nw, nh), nameM); name.position.set(0, -2.55, 1.2); name.renderOrder = 15; root.add(name);
 
-    // Sello rojo con el nivel
+    // Sello rojo con el nivel (en un top: el puesto, más grande, y el tipo de top)
+    const top = person.top;
     const sealT = canvasTexture(512, 512, (x, w, h) => {
       x.fillStyle = '#c3122b'; x.beginPath(); const r = 60, a = 18, b = w - 18; x.moveTo(a + r, a); x.arcTo(b, a, b, b, r); x.arcTo(b, b, a, b, r); x.arcTo(a, b, a, a, r); x.arcTo(a, a, b, a, r); x.fill();
-      x.strokeStyle = '#f7ecd6'; x.lineWidth = 11; x.strokeRect(50, 50, w - 100, h - 100); x.fillStyle = '#f7ecd6'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '900 82px "Bebas Neue", Montserrat, sans-serif'; x.fillText('N I V E L', w / 2, 122); x.font = `900 ${person.level > 99 ? 210 : 280}px "Bebas Neue", Montserrat, sans-serif`; x.fillText(String(person.level), w / 2, 318);
+      x.strokeStyle = '#f7ecd6'; x.lineWidth = 11; x.strokeRect(50, 50, w - 100, h - 100); x.fillStyle = '#f7ecd6'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '900 82px "Bebas Neue", Montserrat, sans-serif'; x.fillText(top ? 'T O P' : 'N I V E L', w / 2, 122); x.font = `900 ${!top && person.level > 99 ? 210 : 280}px "Bebas Neue", Montserrat, sans-serif`; x.fillText(String(top ? top.rank : person.level), w / 2, top ? 284 : 318);
+      if (top) { x.font = '900 60px "Bebas Neue", Montserrat, sans-serif'; x.fillText(top.short, w / 2, 418, w - 130); }
       x.globalCompositeOperation = 'destination-out'; const q = ctx.rnd; for (let i = 0; i < 900; i++) { x.globalAlpha = 0.25 + q() * 0.6; x.beginPath(); x.arc(q() * w, q() * h, q() * q() * 5, 0, 7); x.fill(); }
     });
-    const seal = new THREE.Mesh(new THREE.PlaneGeometry(1.5 * k, 1.5 * k), new THREE.MeshBasicMaterial({ map: sealT, transparent: true, depthWrite: false })); seal.renderOrder = 17; root.add(seal);
-    const SX = W * 0.5 - 1.1 * k, SY = -3.72;
+    const SZ = top ? 1.7 : 1.5, seal = new THREE.Mesh(new THREE.PlaneGeometry(SZ * k, SZ * k), new THREE.MeshBasicMaterial({ map: sealT, transparent: true, depthWrite: false })); seal.renderOrder = 17; root.add(seal);
+    const SX = W * 0.5 - 1.1 * k, SY = top ? -3.62 : -3.72;
     const stroke = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.98, 0.62), inkM('float x=p.x*.5+.5;float br=vn(vec2(x*7.,p.y*22.))*.6+vn(vec2(x*15.,p.y*46.))*.4;float e=.62*(1.-.35*x)+.12*sin(x*5.);a=smoothstep(e,e-.2,abs(p.y+.12*sin(x*3.)))*smoothstep(.1+x*.45,.5+x*.45,br+.42);a*=step(x,uP)*smoothstep(0.,.02,x);')); stroke.position.set(-0.35, -3.82, 1.1); stroke.renderOrder = 13; root.add(stroke);
-    const mvp = canvasTexture(1024, 128, (x, w, h) => { x.fillStyle = '#f7ecd6'; x.font = '900 100px "Bebas Neue", Montserrat, sans-serif'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(person.level >= 30 ? 'MVP · LEYENDA' : 'GUERRERO', 20, h / 2 + 6); });
-    const sub = new THREE.Mesh(new THREE.PlaneGeometry(3.3 * k, 0.4125 * k), new THREE.MeshBasicMaterial({ map: mvp, transparent: true, depthWrite: false })); sub.position.set(-W * 0.5 + 2.35 * k, -3.82, 1.25); sub.renderOrder = 16; root.add(sub);
+    const mvp = canvasTexture(1024, 128, (x, w, h) => { x.fillStyle = '#f7ecd6'; x.font = '900 100px "Bebas Neue", Montserrat, sans-serif'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(top ? top.points : person.level >= 30 ? 'MVP · LEYENDA' : 'GUERRERO', 20, h / 2 + 6, w - 40); });
+    const SW = top ? 4 : 3.3, sub = new THREE.Mesh(new THREE.PlaneGeometry(SW * k, SW * 0.125 * k), new THREE.MeshBasicMaterial({ map: mvp, transparent: true, depthWrite: false })); sub.position.set(-W * 0.5 + (0.7 + SW / 2) * k, -3.82, 1.25); sub.renderOrder = 16; root.add(sub);
 
     return {
       update(t, rig) {

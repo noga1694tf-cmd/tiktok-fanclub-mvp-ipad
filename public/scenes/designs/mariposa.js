@@ -8,6 +8,7 @@ export default {
   id: 'mariposa', name: 'Jardín de Mariposas', tag: 'Alas gigantes de vitral que nacen de un capullo', emoji: '🦋', colors: ['#ff7ac2', '#a06bff', '#ffd9a0'],
   fonts: ['Lobster', 'PlayfairDisplay'],
   assets: { bg: 'mariposa_bg.webp', bgD: ['mariposa_bg_d.webp', { data: true }], wings: 'mariposa_wings.webp', frame: 'mariposa_frame.webp', frameD: ['mariposa_frame_d.webp', { data: true }] },
+  top: { x: 2.3, y: -1.35, z: 2.4, s: 0.86, at: NAME + 0.4, accent: 0x8a1258 },
   background: 0x1a0a1c, bloom: { strength: 0.2, radius: 0.55, threshold: 1.15 }, look: { shadow: 0x0c0210, vig: 0.28, sat: 1.1 },
   build(ctx) {
     const { root, view, assets: A, photo, fonts, person } = ctx, W = view.safeW, k = W / 7.5;
@@ -84,7 +85,7 @@ export default {
     // Cinta con el nivel
     const rib = canvasTexture(1024, 160, (x, w, h) => {
       const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#ff8cc6'); g.addColorStop(0.5, '#f04a9c'); g.addColorStop(1, '#b52270'); x.fillStyle = g; x.fillRect(0, 0, w, h);
-      x.strokeStyle = '#ffe2a6'; x.lineWidth = 6; x.strokeRect(-10, 13, w + 20, h - 26); x.fillStyle = '#fff6e6'; x.font = '900 86px "Playfair Display", Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.shadowColor = 'rgba(90,0,50,.6)'; x.shadowBlur = 8; x.fillText(`Nivel ${person.level}`, w / 2, h / 2 + 4);
+      x.strokeStyle = '#ffe2a6'; x.lineWidth = 6; x.strokeRect(-10, 13, w + 20, h - 26); x.fillStyle = '#fff6e6'; x.font = '900 86px "Playfair Display", Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.shadowColor = 'rgba(90,0,50,.6)'; x.shadowBlur = 8; x.fillText(person.top ? person.top.points : `Nivel ${person.level}`, w / 2, h / 2 + 4, w - 240);
     });
     const rg = new THREE.PlaneGeometry(4.5 * Math.min(1, k * 1.1), 0.7, 60, 2), rm = new THREE.ShaderMaterial({
       uniforms: { uMap: { value: rib }, uTime: { value: 0 }, uP: { value: 0 } }, side: THREE.DoubleSide, transparent: true,

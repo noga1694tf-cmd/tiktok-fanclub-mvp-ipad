@@ -18,6 +18,7 @@ export default {
   id: 'libro', name: 'Cuento Pop-Up', tag: 'Un libro de papel que se arma con tu historia', emoji: '📖', colors: ['#d8574a', '#1f7f78', '#f4c65a'], unique: true,
   fonts: ['Baloo2', 'PlayfairDisplay'], shadows: true,
   assets: { bg: 'libro_bg.webp', castle: 'libro_castle.webp', arch: 'libro_arch.webp', forest: 'libro_forest.webp', dragon: 'libro_dragon.webp', cloud: 'libro_cloud.webp', balloon: 'libro_balloon.webp' },
+  top: { x: -2.45, y: 2.55, z: 2.4, s: 0.88, at: NAME + 0.5, accent: 0xb8362e, paper: true },
   background: 0x0c0a10, bloom: { strength: 0.14, radius: 0.5, threshold: 1.2 }, look: { vig: 0.42, grain: 0.03, ca: 0.0008, shadow: 0x080302 },
   build(ctx) {
     const { root, view, assets: A, photo, fonts, person } = ctx, W = view.safeW, k = Math.min(1.06, W / 7.4), rnd = ctx.rnd;
@@ -73,9 +74,10 @@ export default {
     const name = letters3D(L0, { font: fonts.Baloo2, material: M.paper(), size: 1.4, depth: 0.2, bevel: 0.018, bevelSeg: 1, maxW: W * 0.65, maxH: 1.12, colorFor: (i) => pal[i % pal.length] }); const stand = BY - 0.29 - new THREE.Box3().setFromObject(name).min.y; name.position.set(0, stand, 4.4); root.add(name);
     const shadowL = letters3D(L0, { font: fonts.Baloo2, material: M.paper({ color: 0xfff6e4 }), size: 1.4, depth: 0.06, bevel: 0.07, bevelSeg: 1, maxW: W * 0.65, maxH: 1.12 }); shadowL.position.set(0, stand, 4.24); root.add(shadowL);
 
-    // Etiqueta con el nivel
-    const tag = new THREE.Group(), tt = canvasTexture(1024, 280, (x, w, h) => { x.fillStyle = '#1f7f78'; x.beginPath(); x.moveTo(0, 20); x.lineTo(w, 20); x.lineTo(w - 70, h / 2); x.lineTo(w, h - 20); x.lineTo(0, h - 20); x.lineTo(70, h / 2); x.fill(); x.strokeStyle = '#f4c65a'; x.lineWidth = 7; x.setLineDash([22, 14]); x.strokeRect(108, 44, w - 216, h - 88); x.fillStyle = '#fff4dc'; x.font = '900 130px "Baloo 2", Montserrat, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(`NIVEL ${person.level}`, w / 2, h / 2 + 8); });
-    for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(2.3 * k, 0.6 * k, 20, 1), new THREE.MeshStandardMaterial({ map: tt, alphaTest: 0.5, roughness: 0.95, color: i === 2 ? 0xffffff : 0x9a8f7a, side: THREE.DoubleSide })); m.position.z = i * 0.02; m.castShadow = i === 2; tag.add(m); } tag.position.set(0, BY + 0.1, 6.6); root.add(tag);
+    // Etiqueta con el nivel (o los puntos, más grande)
+    const TW = person.top ? 2.9 : 2.3;
+    const tag = new THREE.Group(), tt = canvasTexture(1024, 280, (x, w, h) => { x.fillStyle = '#1f7f78'; x.beginPath(); x.moveTo(0, 20); x.lineTo(w, 20); x.lineTo(w - 70, h / 2); x.lineTo(w, h - 20); x.lineTo(0, h - 20); x.lineTo(70, h / 2); x.fill(); x.strokeStyle = '#f4c65a'; x.lineWidth = 7; x.setLineDash([22, 14]); x.strokeRect(108, 44, w - 216, h - 88); x.fillStyle = '#fff4dc'; x.font = '900 130px "Baloo 2", Montserrat, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(person.top ? person.top.points : `NIVEL ${person.level}`, w / 2, h / 2 + 8, w - 260); });
+    for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(TW * k, TW * 0.26 * k, 20, 1), new THREE.MeshStandardMaterial({ map: tt, alphaTest: 0.5, roughness: 0.95, color: i === 2 ? 0xffffff : 0x9a8f7a, side: THREE.DoubleSide })); m.position.z = i * 0.02; m.castShadow = i === 2; tag.add(m); } tag.position.set(0, BY + 0.1, 6.6); root.add(tag);
 
     const dust = motes({ count: 120, box: [12, 12, 8], center: [0, 0, 1], vel: [0.04, 0.14, 0], size: [0.03, 0.1], colors: [0xffe0a0, 0xffc870], gain: 1.4, shape: 'spark' });
     const conf = flakes({ count: 90, box: [11, 13, 7], center: [0, 0, 1.4], vel: [0.12, -0.8, 0], size: [0.08, 0.2], colors: pal, shape: 'rect', spin: 2.6 });

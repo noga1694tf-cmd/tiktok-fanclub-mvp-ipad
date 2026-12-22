@@ -2,7 +2,7 @@
 // A diferencia de las Escenas de nivel, aquí se pinta directo en colores de pantalla y con un solo acabado: gasta mucho menos.
 import { THREE, clamp01, seeded, disposeTree } from '../scenes/kit.js';
 import { SceneStage } from '../scenes/stage.js';
-import { cleanName } from './kit2d.js';
+import { cleanName, setDetail } from './kit2d.js';
 import { loadTrack, syncTrack, stopTrack, trackTime } from '../scenes/audio.js';
 
 const DIR = '/studio/assets/';
@@ -91,7 +91,7 @@ export class StudioStage extends SceneStage {
   }
 
   applySize(v) {
-    const pr = Math.min(window.devicePixelRatio || 1, 2) * this.quality;
+    const pr = this.density() * this.quality;
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(v.px, v.py, false);
     const w = Math.round(v.px * pr), h = Math.round(v.py * pr), samples = this.act?.def.msaa ? 4 : 0;
@@ -134,6 +134,7 @@ export class StudioStage extends SceneStage {
       stage: this, scene, root, view, photo, photoTex: photo.flat, levels: photo.levels, crop: photo.crop, fonts: Object.fromEntries(names.map((n, i) => [n, fontList[i]])), assets: Object.fromEntries(assets), rnd: seeded(41), renderer: this.renderer, camera: this.camera,
       D: view.dist, act, person: { ...person, name: cleanName(person.nickname, cleanName(person.username)), handle: person.username ? `@${person.username}` : '', level }, club: opts.club || 'CLUB DE FANS'
     };
+    setDetail((view.py * this.density()) / view.h);
     act.run = def.build(ctx);
     act.timed = [];
     root.traverse((o) => { for (const m of [].concat(o.material || [])) if (m.uniforms?.uTime) act.timed.push(m.uniforms); });
@@ -244,11 +245,7 @@ export class StudioStage extends SceneStage {
     else { const next = a.t + raw, gap = music - next; a.t = Math.abs(gap) > 0.08 ? music : next + gap * 0.1; }
     syncTrack(a.def.id, a.t, on);
     this.frame(dt);
-    a.frames++;
-    if (a.frames > 20 && raw < 0.5) {
-      a.slow += (raw - a.slow) * 0.06;
-      if (a.slow > 0.0265 && a.frames > 80 && this.quality > 0.55) { this.quality = Math.max(0.55, this.quality - 0.15); if (a.raised) this.wait = 12; a.frames = 21; a.slow = 0.016; this.applySize(this.measure()); }
-    }
+    this.pace(a, raw);
     if (a.t >= a.dur && !a.opts.still) {
       if (!this.onDone) this.restart();
       else if (!a.done) { a.done = true; this.onDone(a); } // la placa queda tapada por su salida hasta que entra la otra

@@ -210,8 +210,27 @@ export class SceneStage {
     this.active.view = Object.assign(old || {}, v);
   }
 
+  // Puntos por píxel: 2 en el iPad; en un monitor normal se dibuja a 1.5 y se reduce, que deja los bordes más limpios
+  density() { return Math.max(1.5, Math.min(window.devicePixelRatio || 1, 2)); }
+
+  // Si el aparato no llega a ~38 cuadros/s se baja la resolución un poco (nunca los efectos). No cuentan el arranque ni
+  // las pausas del navegador, y si bajarla no sirve (ahorro de batería: 30 cuadros/s fijos) se vuelve a la nitidez completa.
+  pace(a, raw) {
+    a.frames++;
+    if (a.frames <= 40 || raw > 0.1) return;
+    a.slow = a.slow ? lerp(a.slow, raw, 0.05) : 0.016;
+    if (a.frames < 130 || a.slow < 0.0265 || (this.steady && a.slow < this.steady * 1.35)) return;
+    if (this.quality > 0.99) this.firstSlow = a.slow;
+    if (this.quality > 0.56) this.quality = Math.max(0.55, this.quality - 0.15);
+    else if (a.slow > this.firstSlow * 0.9) { this.quality = 1; this.steady = a.slow; } else return;
+    if (a.raised) this.wait = 12;
+    a.frames = 41;
+    a.slow = 0.016;
+    this.applySize(this.measure());
+  }
+
   applySize(v) {
-    const pr = Math.min(window.devicePixelRatio || 1, 2) * this.quality;
+    const pr = this.density() * this.quality;
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(v.px, v.py, false);
     this.composer.setPixelRatio(pr);
@@ -326,12 +345,7 @@ export class SceneStage {
     else { const next = a.t + raw, gap = music - next; a.t = Math.abs(gap) > 0.08 ? music : next + gap * 0.1; }
     syncTrack(a.def.id, a.t, this.soundOn());
     this.frame(dt);
-    // Si el aparato no llega a ~38 cuadros/s se baja la resolución un poco (nunca los efectos)
-    a.frames++;
-    if (a.frames > 20 && raw < 0.5) {
-      a.slow = lerp(a.slow, raw, 0.06);
-      if (a.slow > 0.0265 && a.frames > 80 && this.quality > 0.55) { this.quality = Math.max(0.55, this.quality - 0.15); a.frames = 21; a.slow = 0.016; this.applySize(a.view); }
-    }
+    this.pace(a, raw);
     const total = a.opts.hold || 0;
     if (total && a.t >= total && !a.ended) { a.ended = true; this.stop(); }
   }

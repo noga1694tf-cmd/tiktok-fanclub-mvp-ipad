@@ -190,13 +190,18 @@ export function pen(c, l, size) {
  * Letras sueltas: una lámina por letra (todas en una sola textura) para animarlas una a una.
  * Con un texto (no una lista) reparte las líneas solo para que siempre quepa. paint(c, p, info) dibuja la letra. Devuelve un grupo centrado: group.letters = [{ mesh, x, y, i, n, w }]
  */
+// Puntos de pantalla por unidad: las letras se dibujan a la medida en la que se van a ver
+let detail = 150;
+export const setDetail = (v) => { detail = v; };
+
 export function letters(lines, { font, size = 1, maxW = 5.4, maxH = 2, gap = 1.05, pad = 0.35, px = 150, upper = true, track = 0.02, mix = null, paint, order = 20, z = 0, uniforms = null, head = '', frag = '', maxLines = 3 } = {}) {
   if (typeof lines === 'string') lines = bestLines(font, lines, { size, maxW, maxH, gap, maxLines, upper, track, mix });
   const rows = lines.map((s) => layout(font, s, { upper, track, mix })), group = new THREE.Group();
   const widest = Math.max(...rows.map((r) => r.w)), cap = 0.72;
   const S = Math.min(size, maxW / widest, maxH / (cap + (rows.length - 1) * gap)), total = rows.reduce((n, r) => n + r.letters.length, 0);
   // Atlas en filas
-  const P = Math.min(px, 2000 / Math.max(3, widest / 2 + 1, ...rows.map((q) => Math.max(...q.letters.map((l) => l.w)) + pad * 2))) * 1, cell = P * (1.25 + pad * 2);
+  const need = rows.reduce((n, r) => n + r.letters.reduce((m, l) => m + l.w + pad * 2, 0), 0) * (1.25 + pad * 2); // superficie de todas las láminas, en cuerpos de letra
+  const P = Math.min(Math.max(px, Math.min(280, S * detail)), Math.sqrt(6.5e6 / need), 2000 / Math.max(3, ...rows.map((q) => Math.max(...q.letters.map((l) => l.w)) + pad * 2))), cell = P * (1.25 + pad * 2);
   let ax = 0, ay = 0, W = 0;
   const spots = [];
   rows.forEach((r, j) => r.letters.forEach((l) => { const w = Math.ceil((l.w + pad * 2) * P); if (ax + w > 2048) { ax = 0; ay += cell; } spots.push({ l, j, x: ax, y: ay, w }); ax += w + 2; W = Math.max(W, ax); }));
@@ -223,7 +228,7 @@ export function letters(lines, { font, size = 1, maxW = 5.4, maxH = 2, gap = 1.0
 
 /** Una frase completa en una sola lámina. paint(c, p, info) por letra; before(c, W, H) para fondos. */
 export function label(text, { font, size = 0.4, maxW = 5, paint, pad = 0.35, px = 110, upper = true, track = 0.04, order = 21, z = 0, before = null } = {}) {
-  const r = layout(font, text, { upper, track }), S = Math.min(size, maxW / r.w), P = Math.min(px, 1900 / (r.w + pad * 2)), cv = canvas((r.w + pad * 2) * P, (1.2 + pad * 2) * P), c = cv.getContext('2d');
+  const r = layout(font, text, { upper, track }), S = Math.min(size, maxW / r.w), P = Math.min(Math.max(px, Math.min(300, S * detail)), 1900 / (r.w + pad * 2)), cv = canvas((r.w + pad * 2) * P, (1.2 + pad * 2) * P), c = cv.getContext('2d');
   before?.(c, cv.width, cv.height, P);
   const n = r.letters.length;
   r.letters.forEach((l, i) => { c.save(); c.translate((l.x + pad) * P, (pad + 0.96) * P); paint(c, pen(c, l, P), { i, n, size: P, w: l.w * P, cap: 0.72 * P }); c.restore(); });

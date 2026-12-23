@@ -10,4 +10,11 @@ Todo se ejecuta desde una carpeta de trabajo vacía, que se llena con `snd/` (gr
 
 6. `python placas.py salida` hace los ocho sonidos cortos de las Placas de Estudio, que van en `public/studio/sound/`. Usa los mismos temas de `mus/` y pone el gran golpe de la música justo en el golpe de la animación. Para rehacer una sola con otra toma: `python placas.py salida drift=mus/la_toma.flac`. Si cambia el momento del golpe de una placa se corrige en `temas.py` (`A`), y si cambia su duración, en la tabla `P` de `placas.py`.
 
+7. Ascensos de la Parte 2, que se quedan en pantalla y repiten su canción sin corte:
+
+   - `python compone13.py pixel rosa muertos` escribe los tres temas propios en `mus/armado/`.
+   - `python arma13.py neon` compara los temas sin estrenar y propone cómo ordenarlos por compases. El elegido de cada escena está en `une13.py` (`TOMA`).
+   - `python une13.py salida neon faraon …` monta el tema, suma los efectos de `efectos13.py`, cierra el bucle y deja los mp3.
+   - `python tiempos.py` dice los tiempos de cada escena. `at`, `every` y `song` deben ser los mismos que en `beat` de `public/scenes/designs/<id>.js`: si se cambia uno, se cambia el otro.
+
 `render.py` hace la mezcla antigua, solo con grabaciones reales y sin música compuesta.

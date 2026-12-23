@@ -890,6 +890,15 @@ body.mirror-plates #three-canvas { transform: scaleX(-1); }
 /* ✨ Placas MVP y 👑 Ascensos Legendarios: galerías y reproductor a pantalla completa (mvpScenes.js) */
 .tab-btn-new { border-color: rgba(255, 196, 84, 0.5); color: #ffe2a3; }
 .scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.scene-parts { display: flex; flex-direction: column; gap: 12px; }
+.scene-grid[hidden] { display: none; }
+.part-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.part-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 58px; padding: 8px; border-radius: 14px; border: 1px solid var(--border); background: rgba(0, 0, 0, 0.35); color: #c4c8da; font: inherit; cursor: pointer; }
+.part-tab strong { font-size: 15px; line-height: 1.2; color: #fff; }
+.part-tab span { font-size: 12px; line-height: 1.25; }
+.part-tab[aria-selected="true"] { background: #ffd166; border-color: #ffd166; color: #4a3200; }
+.part-tab[aria-selected="true"] strong { color: #2a1a00; }
+.part-tab:focus-visible { outline: 3px solid #7dd3fc; outline-offset: 2px; }
 .scene-card { position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: #0b0d16; }
 .scene-card { display: flex; flex-direction: column; }
 .scene-card.picked { border-color: #7ee7c7; box-shadow: 0 0 0 1px #7ee7c7; }

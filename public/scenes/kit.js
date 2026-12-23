@@ -5,6 +5,23 @@ import { TextGeometry } from '/vendor/three/examples/jsm/geometries/TextGeometry
 
 export { THREE };
 
+// Letras con trazos solapados (la X de Baloo 2): three descarta el contorno que cree contenido en otro y la letra sale coja. Aquí se le devuelve.
+if (!THREE.ShapePath.prototype.sinPerdidas) {
+  const base = THREE.ShapePath.prototype.toShapes, dentro = (p, g) => { let k = false; for (let i = 0, j = g.length - 1; i < g.length; j = i++) if ((g[i].y > p.y) !== (g[j].y > p.y) && p.x < ((g[j].x - g[i].x) * (p.y - g[i].y)) / (g[j].y - g[i].y) + g[i].x) k = !k; return k; };
+  THREE.ShapePath.prototype.sinPerdidas = true;
+  THREE.ShapePath.prototype.toShapes = function toShapes(...a) {
+    const out = base.apply(this, a), used = out.reduce((n, s) => n + 1 + s.holes.length, 0);
+    if (used >= this.subPaths.length) return out;
+    const key = (c) => c.map((q) => `${q.type}${q.getPoint(0).x.toFixed(4)},${q.getPoint(0).y.toFixed(4)}`).sort().join(), have = new Set(); out.forEach((s) => [s, ...s.holes].forEach((c) => have.add(key(c.curves))));
+    for (const sub of this.subPaths) {
+      const pts = sub.getPoints(); if (pts.length < 3 || have.has(key(sub.curves))) continue;
+      if (out.some((s) => { const g = s.getPoints(); return pts.every((p) => dentro(p, g)); })) continue; // de verdad está dentro: sobra
+      const s = new THREE.Shape(); s.curves = sub.curves; s.autoClose = sub.autoClose; s.currentPoint = sub.currentPoint; out.push(s);
+    }
+    return out;
+  };
+}
+
 // ---------------------------------------------------------------- movimiento
 export const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 export const lerp = (a, b, k) => a + (b - a) * k;
@@ -433,12 +450,16 @@ export function photoMesh(photo, { shape = 'circle', w = 2, h = w, reveal = 'bur
 // ---------------------------------------------------------------- letras 3D
 const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('es', { granularity: 'grapheme' }) : null;
 export const graphemes = (s) => (segmenter ? Array.from(segmenter.segment(s), (x) => x.segment) : Array.from(s));
-const isEmoji = (g) => /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g);
+export const isEmoji = (g) => /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g);
 
 const CODES = { smile: '😊', happy: '😄', angry: '😠', cry: '😭', embarrassed: '😳', surprised: '😲', wronged: '🥺', shout: '😱', flushed: '😳', yummy: '😋', complacent: '😌', drool: '🤤', scream: '😱', weep: '😭', speechless: '😶', funnyface: '🤪', laughwithtears: '😂', wicked: '😈', facewithrollingeyes: '🙄', sulk: '😒', thinking: '🤔', lovely: '🥰', greedy: '🤑', wow: '🤩', joyful: '😆', hehe: '😏', slap: '👋', tears: '😢', stun: '😵', cute: '🥰', blink: '😉', disdain: '😒', astonish: '😲', rage: '😡', cool: '😎', excited: '🤩', proud: '😤', smileface: '😊', evil: '😈', angel: '😇', laugh: '😂', pride: '😌', nap: '😴', loveface: '😍', awkward: '😅', shock: '😨', heart: '❤️', rose: '🌹', fire: '🔥' };
+// Letras de adorno de los nombres («ᴍᴀʀɪᴀ», «𝓥𝓪𝓵»): las fuentes no las traen; pasadas a su letra normal llevan el mismo dibujo que el resto
+const VERSAL = Object.fromEntries([...'ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ'].map((c, i) => [c, 'ABCDEFGHIJKLMNOPQRSTUVWYZ'[i]]));
+const llanas = (s) => s.replace(/[\u{1D400}-\u{1D7FF}\uFF01-\uFF5E\u24B6-\u24E9]/gu, (c) => c.normalize('NFKC')).replace(/[\u1D00-\u1D22\uA730\uA731\u0262\u026A\u0274\u0280\u028F\u0299\u029C\u029F]/g, (c) => VERSAL[c] || c);
+
 /** Deja un texto que se pueda dibujar: sin invisibles ni controles, con los códigos de TikTok hechos emoji y nunca vacío. */
 export function cleanName(raw, fallback = 'MVP') {
-  const s = String(raw ?? '').normalize('NFC').replace(/\[([a-z]+)\]/gi, (m, c) => CODES[c.toLowerCase()] || m).replace(/&(amp|lt|gt|quot|#39);/g, (m, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c])
+  const s = llanas(String(raw ?? '')).normalize('NFC').replace(/\[([a-z]+)\]/gi, (m, c) => CODES[c.toLowerCase()] || m).replace(/&(amp|lt|gt|quot|#39);/g, (m, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c])
     .replace(/[\u2800\u3000\u00a0\t\r\n]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff0-\uffff]/g, '')
     .replace(/(\p{M}{3})\p{M}+/gu, '$1').replace(/ +/g, ' ').trim();
   if (!/[\p{L}\p{N}\p{S}\p{P}]/u.test(s)) return fallback;
@@ -478,7 +499,7 @@ function paintGradient(geo, stops, y0, y1) {
  * Acepta emojis y alfabetos que la fuente no tiene: esas letras se dibujan en capas con la fuente del sistema.
  * Devuelve un grupo centrado con group.userData.letters = [{ holder, x, y, i, n, w }].
  */
-export function letters3D(lines, { font, material, sideMaterial = null, size = 1, depth = 0.22, bevel = 0.035, bevelSeg = 3, maxW = 5.4, maxH = 1.5, tracking = 0.03, lineGap = 1.22, gradient = null, upper = true, colorFor = null, perLetter = false } = {}) {
+export function letters3D(lines, { font, material, sideMaterial = null, size = 1, depth = 0.22, bevel = 0.035, bevelSeg = 3, maxW = 5.4, maxH = 1.5, tracking = 0.03, lineGap = 1.22, gradient = null, upper = true, colorFor = null, perLetter = false, paint = null, fat = 0, edge = null } = {}) {
   const group = new THREE.Group(), list = [];
   const res = font.data.resolution, k = size / res;
   const cache = new Map();
@@ -490,7 +511,7 @@ export function letters3D(lines, { font, material, sideMaterial = null, size = 1
     let x = 0;
     const cells = graphemes(s).map((g) => {
       const gl = font.data.glyphs[g];
-      const adv = g === ' ' ? size * 0.34 : gl ? gl.ha * k : size * 0.98;
+      const adv = g === ' ' ? size * 0.34 : gl ? gl.ha * k + fat * size * 1.4 : size * 0.98; // fat: engorda el trazo de las fuentes finas
       const cell = { g, ok: Boolean(gl), x: x + adv / 2, adv };
       x += adv + tracking * size;
       return cell;
@@ -512,12 +533,14 @@ export function letters3D(lines, { font, material, sideMaterial = null, size = 1
       holder.position.set(bx, by, 0);
       const color = colorFor ? colorFor(i, total) : null;
       if (c.ok) {
-        const key = c.g + (color ?? '');
+        const key = c.g + (color ?? '') + (paint ? `·${i}` : '');
         let geo = cache.get(key);
         if (!geo) {
-          geo = new TextGeometry(c.g, { font, size, depth, curveSegments: 7, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelOffset: -bevel * 0.35, bevelSegments: bevelSeg });
+          geo = new TextGeometry(c.g, { font, size, depth, curveSegments: 7, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelOffset: fat * size - bevel * 0.35, bevelSegments: bevelSeg });
           geo.translate(-(font.data.glyphs[c.g].ha * k) / 2, -cap / 2, -depth / 2);
-          if (gradient) paintGradient(geo, gradient, -cap / 2, cap / 2);
+          // Con piel propia (letras.js) el color lo pone el dibujo; el degradado queda para emojis y otros alfabetos
+          if (paint) { paintGradient(geo, ['#ffffff', '#ffffff'], -cap / 2, cap / 2); paint(geo, c.g, { font, size, fat, real: size * fit, i, n: total, x: bx / fit, y: by / fit, w: widest, h: hTot }); }
+          else if (gradient) paintGradient(geo, gradient, -cap / 2, cap / 2);
           cache.set(key, geo);
         }
         const m = color ? Object.assign(cloneMat(material), { color: new THREE.Color(color) }) : perLetter ? cloneMat(material) : material;
@@ -527,21 +550,23 @@ export function letters3D(lines, { font, material, sideMaterial = null, size = 1
         mesh.castShadow = true;
         holder.add(mesh);
       } else {
-        holder.add(glyphStack(c.g, size * fit, depth * fit, gradient || ['#ffffff', '#ffffff']));
+        holder.add(glyphStack(c.g, size * fit, depth * fit, gradient || ['#ffffff', '#ffffff'], edge));
       }
       group.add(holder);
-      list.push({ holder, x: bx, y: by, i, n: total, w: c.adv * fit });
+      list.push({ holder, x: bx, y: by, i, n: total, w: c.adv * fit, g: c.ok ? c.g : '' });
       i++;
     }
   });
   group.userData.letters = list;
   group.userData.w = widest * fit;
   group.userData.h = hTot * fit;
+  group.userData.em = size * fit; group.userData.font = font;
   group.userData.material = material;
   return group;
 }
 
-function glyphStack(g, size, depth, stops) {
+/** edge: colores del borde, de fuera adentro; sin él lleva uno oscuro fino para que se lea sobre cualquier fondo. */
+function glyphStack(g, size, depth, stops, edge = null) {
   const S = 192, cv = document.createElement('canvas');
   cv.width = cv.height = S;
   const x = cv.getContext('2d');
@@ -550,6 +575,7 @@ function glyphStack(g, size, depth, stops) {
   x.textBaseline = 'middle';
   const gr = x.createLinearGradient(0, S * 0.85, 0, S * 0.15);
   stops.forEach((s, i) => gr.addColorStop(stops.length > 1 ? i / (stops.length - 1) : 0, `#${new THREE.Color(s).getHexString()}`));
+  if (!isEmoji(g)) { x.lineJoin = 'round'; (edge || ['#160820']).forEach((c, i, a) => { x.lineWidth = S * (edge ? 0.085 * (a.length - i) : 0.06); x.strokeStyle = c; x.strokeText(g, S / 2, S * 0.53); }); }
   x.fillStyle = gr;
   x.fillText(g, S / 2, S * 0.53);
   const tex = new THREE.CanvasTexture(cv);
@@ -708,19 +734,20 @@ export function addWingBend(m, { hinge = 0.12, half = 0.5, dir = -1, yMin = -9, 
 }
 
 // Número 3D que puede ir contando: counter.set(37)
-export function counter3D({ font, material, size = 1, depth = 0.2, bevel = 0.03, gradient = null, prefix = '', align = 'center' } = {}) {
+export function counter3D({ font, material, size = 1, depth = 0.2, bevel = 0.03, gradient = null, prefix = '', align = 'center', paint = null, fat = 0 } = {}) {
   const group = new THREE.Group(), k = size / font.data.resolution, cap = size * 0.72, geos = new Map(), slots = [];
   const geoOf = (ch) => {
     if (!geos.has(ch)) {
-      const g = new TextGeometry(ch, { font, size, depth, curveSegments: 7, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelOffset: -bevel * 0.35, bevelSegments: 3 });
+      const g = new TextGeometry(ch, { font, size, depth, curveSegments: 7, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelOffset: fat * size - bevel * 0.35, bevelSegments: 3 });
       g.translate(-(font.data.glyphs[ch].ha * k) / 2, -cap / 2, -depth / 2);
-      if (gradient) paintGradient(g, gradient, -cap / 2, cap / 2);
+      if (paint) { paintGradient(g, ['#ffffff', '#ffffff'], -cap / 2, cap / 2); paint(g, ch, { font, size, fat, i: geos.size, n: 10, w: size, h: cap }); }
+      else if (gradient) paintGradient(g, gradient, -cap / 2, cap / 2);
       g.userData.shared = true;
       geos.set(ch, g);
     }
     return geos.get(ch);
   };
-  const advances = (str) => Array.from(str).map((c) => (c === ' ' ? size * 0.32 : font.data.glyphs[c].ha * k + size * 0.03));
+  const advances = (str) => Array.from(str).map((c) => (c === ' ' ? size * 0.32 : font.data.glyphs[c].ha * k + size * (0.03 + fat * 1.4)));
   let last = null;
   const set = (n) => {
     const str = prefix + String(n);
@@ -737,6 +764,7 @@ export function counter3D({ font, material, size = 1, depth = 0.2, bevel = 0.03,
     });
     for (let i = str.length; i < slots.length; i++) slots[i].visible = false;
   };
+  if (paint) for (const c of '0123456789,.') if (font.data.glyphs[c]) geoOf(c); // todas pintadas de antemano: al contar no hay tirones
   set(0);
   group.userData.set = set;
   group.userData.width = (n) => advances(prefix + String(n)).reduce((a, b) => a + b, 0);
@@ -839,7 +867,7 @@ export function goldify(m, { lo = [0.42, 0.2, 0.035], hi = [1, 0.79, 0.4], at = 
 }
 
 // Sombra suave detrás del nombre: hace que se lea sobre cualquier fondo
-export function footShade({ y = -3.4, w = 16, h = 4.6, color = 0x000000, alpha = 0.62, z = 0.9 } = {}) {
+export function footShade({ y = -3.4, w = 44, h = 4.6, color = 0x000000, alpha = 0.62, z = 0.9 } = {}) {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.ShaderMaterial({ uniforms: { uC: { value: new THREE.Color(color) }, uAlpha: { value: alpha } }, transparent: true, depthWrite: false, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform vec3 uC;uniform float uAlpha;varying vec2 vUv;void main(){float a=smoothstep(1.,.62,vUv.y)*smoothstep(-.4,.25,vUv.y);gl_FragColor=vec4(uC,a*uAlpha);}' }));
   m.position.set(0, y, z); m.renderOrder = 19; m.userData.max = alpha;
   return m;

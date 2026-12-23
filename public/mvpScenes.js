@@ -2,7 +2,7 @@
 //  · Placas MVP            -> las Placas de Estudio que se turnan en el mostrador (/studio)
 //  · Ascensos Legendarios  -> escenas 3D para la subida de nivel de personas elegidas y para el Top 3 del LIVE (/scenes)
 // Los diseños solo se descargan al abrir uno, para no hacer pesada la página.
-import { SCENES } from './scenes/catalog.js';
+import { SCENES, SCENE_PARTS } from './scenes/catalog.js';
 import { PLATES } from './studio/catalog.js';
 import { personKey } from './studio/handles.js';
 
@@ -44,11 +44,13 @@ function personPicker({ getMvps, label, extra, onChange }) {
   };
 }
 
-/** Rejilla de tarjetas + reproductor. `action` es el botón propio de cada galería (turnar o asignar). */
-function createGallery({ items, base, load, person, action, badge, soundOn, onOpen, onClose }) {
+/** Rejilla de tarjetas + reproductor. `action` es el botón propio de cada galería (turnar o asignar). Con `parts`, los diseños van en pestañas y se recorren dentro de la suya. */
+function createGallery({ items, parts, base, load, person, action, badge, soundOn, onOpen, onClose }) {
   let mod = null, stage = null, openId = null, playToken = 0, hideTimer = null, releaseTimer = null;
-  const grid = el('div', 'scene-grid'), cards = new Map();
-  items.forEach((s, i) => {
+  const grid = el('div', parts ? 'scene-parts' : 'scene-grid'), cards = new Map(), n = ++uid;
+  const groups = (parts || [{ items }]).map((p, k) => ({ ...p, box: parts ? el('div', 'scene-grid', { id: `part-${n}-${k}` }) : grid }));
+  const groupOf = (id) => groups.find((g) => g.items.some((s) => s.id === id)) || groups[0];
+  const addCard = (box, s, i) => {
     const card = el('article', 'scene-card'), play = el('button', 'scene-card-play', { type: 'button' });
     play.setAttribute('aria-label', `Ver ${s.name}`);
     const pic = el('span', 'scene-card-pic');
@@ -62,9 +64,41 @@ function createGallery({ items, base, load, person, action, badge, soundOn, onOp
     const act = el('button', 'scene-pick', { type: 'button' });
     act.addEventListener('click', () => action.run(s.id));
     card.append(play, act);
-    grid.append(card);
+    box.append(card);
     cards.set(s.id, { card, act });
-  });
+  };
+  for (const g of groups) g.items.forEach((s, i) => addCard(g.box, s, i));
+
+  // Pestañas de las tandas
+  const showPart = (g) => {
+    if (!parts) return;
+    for (const x of groups) { const on = x === g; x.box.hidden = !on; x.tab.setAttribute('aria-selected', String(on)); x.tab.tabIndex = on ? 0 : -1; }
+  };
+  if (parts) {
+    const tabs = el('div', 'part-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Tandas de animaciones');
+    groups.forEach((g, k) => {
+      const t = g.tab = el('button', 'part-tab', { type: 'button', id: `part-tab-${n}-${k}` });
+      t.append(el('strong', '', { textContent: g.name }), el('span', '', { textContent: `${g.note} · ${g.items.length}` }));
+      t.setAttribute('role', 'tab');
+      t.setAttribute('aria-controls', g.box.id);
+      g.box.setAttribute('role', 'tabpanel');
+      g.box.setAttribute('aria-labelledby', t.id);
+      t.addEventListener('click', () => showPart(g));
+      t.addEventListener('keydown', (e) => {
+        const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        const next = groups[(k + d + groups.length) % groups.length];
+        showPart(next);
+        next.tab.focus();
+      });
+      tabs.append(t);
+    });
+    grid.append(tabs, ...groups.map((g) => g.box));
+    showPart(groups[0]);
+  }
 
   const view = el('div', 'scene-view', { hidden: true });
   view.setAttribute('role', 'dialog');
@@ -102,16 +136,19 @@ function createGallery({ items, base, load, person, action, badge, soundOn, onOp
   const say = (text, isError = false) => { status.hidden = !text; status.textContent = text || ''; status.classList.toggle('error', isError); };
 
   async function open(id) {
-    const i = items.findIndex((s) => s.id === id);
+    const group = groupOf(id), list = group.items, i = list.findIndex((s) => s.id === id);
     if (i < 0) return;
+    showPart(group);
     const token = ++playToken, first = !openId;
     openId = id;
     if (first) { view.hidden = false; document.body.classList.add('scene-open'); onOpen?.(); closeBtn.focus({ preventScroll: true }); }
-    title.replaceChildren(el('small', '', { textContent: `${i + 1} de ${items.length}` }), el('strong', '', { textContent: items[i].name }));
+    title.replaceChildren(el('small', '', { textContent: `${group.name ? `${group.name} · ` : ''}${i + 1} de ${list.length}` }), el('strong', '', { textContent: list[i].name }));
     paint();
     showUi();
-    view.classList.add('loading');
-    say(`Preparando ${items[i].name}…`);
+    // La que está en pantalla se despide mientras se prepara la otra
+    const wait = () => { view.classList.add('loading'); say(`Preparando ${list[i].name}…`); };
+    const bye = !first && stage?.active && stage.leave ? Promise.race([stage.leave(), new Promise((r) => setTimeout(r, 4500))]) : null;
+    if (!bye) wait();
     try {
       // El sonido solo se puede activar dentro del toque: se pide en cuanto el módulo está listo
       mod?.unlock();
@@ -125,8 +162,9 @@ function createGallery({ items, base, load, person, action, badge, soundOn, onOp
         stage.soundOn = () => soundOn();
       }
       mod.unlock();
-      const def = await mod.design(id);
+      const [def] = await Promise.all([mod.design(id), bye]);
       if (token !== playToken) return;
+      wait();
       const ok = await stage.play(def, person());
       if (token !== playToken || !ok) return;
       view.classList.remove('loading');
@@ -157,7 +195,7 @@ function createGallery({ items, base, load, person, action, badge, soundOn, onOp
     releaseTimer = setTimeout(() => { if (openId || !stage) return; const c = stage.canvas; stage.release(); stage = null; c.remove(); }, RELEASE_MS);
   }
 
-  const step = (d) => { const i = items.findIndex((s) => s.id === openId); open(items[(i + d + items.length) % items.length].id); };
+  const step = (d) => { const l = groupOf(openId).items, i = l.findIndex((s) => s.id === openId); open(l[(i + d + l.length) % l.length].id); };
   closeBtn.addEventListener('click', close);
   prevBtn.addEventListener('click', () => step(-1));
   nextBtn.addEventListener('click', () => step(1));
@@ -255,6 +293,7 @@ export function initPlates({ panel, getMvps, getConfig, patchConfig, isSoundOn, 
 /** Pestaña Ascensos Legendarios: una escena 3D propia para la subida de nivel de quien se elija, y para el Top 3. */
 export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoundOn, tryTop, syncStudio, onOpen, onClose }) {
   const map = () => getConfig().levelScenes || {};
+  const partOf = (id) => SCENE_PARTS.find((p) => p.items.some((s) => s.id === id))?.name || '';
   const head = box('Ascensos Legendarios', 'Dale a una persona especial su propia animación en 3D. Sale cuando sube de nivel en tu LIVE y, si arriba eliges «Ascensos», también cuando queda en un top. Los demás suben de nivel con la animación normal.');
   const picker = personPicker({ getMvps, label: '¿Para quién?', extra: 'Escribir otro @usuario…', onChange: () => refresh() });
   const other = el('input', 'input', { type: 'text', placeholder: '@usuario de TikTok', autocomplete: 'off', id: 'level-scene-user' });
@@ -302,7 +341,7 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
   }
 
   const gallery = createGallery({
-    items: SCENES, base: '/scenes', person, soundOn: isSoundOn, onOpen, onClose,
+    items: SCENES, parts: SCENE_PARTS, base: '/scenes', person, soundOn: isSoundOn, onOpen, onClose,
     badge: (s) => (s.unique ? 'Idea única' : ''),
     load: async () => { const m = await import('./scenes/index.js'); return { Stage: m.SceneStage, design: m.loadScene, unlock: m.unlockSceneAudio }; },
     action: {
@@ -330,13 +369,13 @@ export function initLevelScenes({ panel, getMvps, getConfig, patchConfig, isSoun
     lendRow.hidden = style !== 'scenes';
     topNote.textContent = style === 'podium' ? 'Salen los tres juntos en el podio 3D de oro, plata y bronce.'
       : style === 'sequence' ? 'Sale la placa de cada puesto, una por una: 3, 2 y 1.'
-        : `Sale el Ascenso de cada puesto (3, 2 y 1) con su TOP y sus puntos. ${lend ? 'A quien no tenga uno propio le toca una Placa de Estudio al azar, también con su TOP y sus puntos.' : 'Quien no tenga uno propio sale con su emblema clásico, también con su TOP y sus puntos.'} Los tres duran unos 37 segundos.`;
-    state.textContent = !u ? 'Escribe su @usuario y luego toca «Asignar» en la animación que quieras.' : mine ? `${shown()} tiene «${mine}». Toca otra para cambiarla, o la misma para quitarla.` : `${shown()} usa la animación normal. Toca «Asignar» en la que quieras darle.`;
+        : `Sale el Ascenso de cada puesto (3, 2 y 1) con su TOP y sus puntos. ${lend ? 'A quien no tenga uno propio le toca una Placa de Estudio al azar, también con su TOP y sus puntos.' : 'Quien no tenga uno propio sale con su emblema clásico, también con su TOP y sus puntos.'} Los tres duran entre 35 y 45 segundos.`;
+    state.textContent = !u ? 'Escribe su @usuario y luego toca «Asignar» en la animación que quieras.' : mine ? `${shown()} tiene «${mine}» (${partOf(map()[u])}). Toca otra para cambiarla, o la misma para quitarla.` : `${shown()} usa la animación normal. Toca «Asignar» en la que quieras darle.`;
     const known = new Map((getMvps() || []).map((m) => [personKey(m), m.nickname || m.username]));
     const entries = Object.entries(map()).filter(([, id]) => nameOf(SCENES, id));
     rows.replaceChildren(...(entries.length ? entries.map(([k, id]) => {
       const row = el('div', 'assign-row'), txt = el('div', 'assign-text');
-      txt.append(el('strong', '', { textContent: known.get(k) || `@${k}` }), el('span', '', { textContent: nameOf(SCENES, id) }));
+      txt.append(el('strong', '', { textContent: known.get(k) || `@${k}` }), el('span', '', { textContent: `${nameOf(SCENES, id)} · ${partOf(id)}` }));
       const del = el('button', 'btn btn-ghost btn-sm', { type: 'button', textContent: 'Quitar' });
       del.setAttribute('aria-label', `Quitar el ascenso de ${known.get(k) || k}`);
       del.addEventListener('click', () => assign(k, ''));

@@ -240,7 +240,12 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
     scenes?.stop();
   }
 
+  // Va a cambiar lo que hay en pantalla: el Ascenso se despide y la promesa avisa cuando ya se fue
+  const leave = () => (mode === 'scene' && scenes?.active ? scenes.leave() : Promise.resolve());
+
   return {
+    leave,
+    get bye() { return (mode === 'scene' && scenes?.active?.def.bye) || 0; }, // segundos que tarda en despedirse
     showPlate, playScene, playPlate, playCard, preloadScene, preloadPlate, hide,
     get mode() { return mode; },
     get plateId() { return mode === 'plate' ? lastId : ''; },

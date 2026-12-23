@@ -21,23 +21,27 @@ const FinishShader = {
   uniforms: {
     tDiffuse: { value: null }, uTime: { value: 0 }, uExposure: { value: 1 }, uVig: { value: 0.35 }, uGrain: { value: 0.035 }, uCA: { value: 0.0012 }, uFade: { value: 0 },
     uFlash: { value: 0 }, uFlashC: { value: new THREE.Color(1, 1, 1) }, uSat: { value: 1.06 }, uCon: { value: 1.04 }, uShadow: { value: new THREE.Color(0, 0, 0) }, uAspect: { value: 1 },
-    uCut: { value: 0 }, uCutA: { value: 0.5 }, uCutL: { value: 0 }, uCutC: { value: new THREE.Color(1, 1, 1) }
+    uCut: { value: 0 }, uCutA: { value: 0.5 }, uCutL: { value: 0 }, uCutC: { value: new THREE.Color(1, 1, 1) }, uRes: { value: new THREE.Vector2(1, 1) }
   },
   vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;uniform float uTime,uExposure,uVig,uGrain,uCA,uFade,uFlash,uSat,uCon,uAspect,uCut,uCutA,uCutL;uniform vec3 uFlashC,uShadow,uCutC;varying vec2 vUv;
+    uniform sampler2D tDiffuse;uniform float uTime,uExposure,uVig,uGrain,uCA,uFade,uFlash,uSat,uCon,uAspect,uCut,uCutA,uCutL;uniform vec3 uFlashC,uShadow,uCutC;uniform vec2 uRes;varying vec2 vUv;
+    //@UNI
     float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
     vec3 neutral(vec3 c){float s=.76,d=.15;float x=min(c.r,min(c.g,c.b));float o=x<.08?x-6.25*x*x:.04;c-=o;float p=max(c.r,max(c.g,c.b));if(p<s)return c;float dd=1.-s;float np=1.-dd*dd/(p+dd-s);c*=np/p;float g=1.-1./(d*(p-np)+1.);return mix(c,vec3(np),g);}
     vec3 enc(vec3 c){c=max(c,0.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
     void main(){
       vec2 uv=vUv; vec2 q=(vUv-.5)*vec2(uAspect,1.); vec2 n=vec2(-sin(uCutA),cos(uCutA)),dr=vec2(cos(uCutA),sin(uCutA)); float sd=dot(q,n);
       if(uCut>0.){ vec2 o=(dr*.07-n*.028)*uCut*sign(sd)*min(1.,uAspect)/vec2(uAspect,1.); uv=.5+(uv-.5)*(1.-2.*max(abs(o.x),abs(o.y)))+o; }
+      //@UV
       vec2 dc=uv-.5; vec2 ca=dc*dot(dc,dc)*uCA*8.;
       vec3 c; c.r=texture2D(tDiffuse,uv+ca).r; c.g=texture2D(tDiffuse,uv).g; c.b=texture2D(tDiffuse,uv-ca).b;
       if(uCut>0.&&abs(sd)<uCut*.028)c=vec3(.0);
+      //@COL
       c*=uExposure; c*=1.-uVig*smoothstep(.35,.95,length(dc*vec2(min(1.,uAspect*1.1),1.))*1.35);
       c+=uFlashC*uFlash; c=enc(neutral(c));
       float g=dot(c,vec3(.299,.587,.114)); c=mix(vec3(g),c,uSat); c=(c-.5)*uCon+.5; c+=uShadow*(1.-g)*(1.-g);
+      //@OUT
       if(uCutL>0.){ float along=dot(q,dr); float w=.010*uCutL*smoothstep(.95,.1,abs(along)); c=mix(c,uCutC,smoothstep(w,w*.35,abs(sd))*step(.001,w)); c+=uCutC*.35*uCutL*exp(-abs(sd)*42.)*smoothstep(1.1,.1,abs(along)); }
       c+=(h(vUv*vec2(1913.,1171.)+fract(uTime)*61.)-.5)*uGrain; c*=1.-uFade;
       gl_FragColor=vec4(c,1.);
@@ -78,6 +82,25 @@ function liftDark(c, S) {
   } catch { /* foto de otro sitio sin permiso de lectura: se deja igual */ }
 }
 
+const NEVER = 1e6;  // «todavía no»: un segundo al que nunca se llega (Infinity daría NaN en las cuentas)
+const FADE = 0.55;  // fundido a negro del final
+const LEAD = 0.45;  // lo que un momento fuerte necesita prepararse antes de su golpe
+/**
+ * Mientras se muestra, la escena no se apaga: su momento fuerte (def.beat = { at, every, len, from, lead, song }) vuelve cada `every` segundos.
+ * Dice cuál toca en el segundo t → { at: cuándo golpea, sh: cuánto se corrió desde el primero, first: el primero, n, ts: t contado desde el primero }.
+ * Si no da tiempo a verlo entero antes de la despedida, ese no sale.
+ */
+function turn(a, t) {
+  const b = a.def.beat;
+  if (!b) return { at: NEVER, first: NEVER, sh: 0, n: -1, ts: t };
+  const lead = b.lead || LEAD, last = a.opts.hold ? a.opts.hold - (a.def.bye || FADE) - b.len : NEVER, ok = (i) => b.at + i * b.every <= last + 1e-6 && b.at + i * b.every - lead <= a.left;
+  let n = Math.max(0, Math.floor((t + lead - b.at) / b.every));
+  while (n >= 0 && !ok(n)) n--;
+  if (n < 0) return { at: NEVER, first: NEVER, sh: 0, n, ts: t };
+  const at = b.at + n * b.every, sh = n * b.every;
+  return { at, first: b.at, sh, n, ts: t >= at ? t - sh : t };
+}
+
 export class SceneStage {
   constructor(canvas) {
     this.canvas = canvas;
@@ -111,6 +134,7 @@ export class SceneStage {
     const hp = this.bloom.materialHighPassFilter;
     hp.fragmentShader = hp.fragmentShader.replace(/vec4 texel = texture2D\( ?tDiffuse, vUv ?\);/, 'vec4 texel = texture2D( tDiffuse, vUv ); texel = (texel.r + texel.g + texel.b) < 9999. ? clamp(texel, 0., 64.) : vec4(0.);');
     this.finish = new ShaderPass(FinishShader);
+    this.plainFinish = this.finish.material;
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.bloom);
     this.composer.addPass(this.finish);
@@ -135,6 +159,7 @@ export class SceneStage {
   async model(file) {
     const g = await this.gltf.loadAsync(ASSETS + file);
     g.scene.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+    g.scene.animations = g.animations; // los movimientos viajan con el modelo
     return g.scene;
   }
   async photo(person) {
@@ -202,6 +227,18 @@ export class SceneStage {
     return rt.texture;
   }
 
+  // Acabado propio de una escena (píxeles, trama de cómic, interferencias…): se suma al de siempre.
+  // def.post = { uniforms: { uX: 0 }, uni, uv, col, out } con trozos de GLSL; devuelve sus controles
+  usePost(post) {
+    if (this.finish.material !== this.plainFinish) { this.finish.material.dispose(); this.finish.material = this.plainFinish; }
+    if (!post) return {};
+    const own = Object.fromEntries(Object.entries(post.uniforms || {}).map(([k, v]) => [k, { value: Array.isArray(v) ? new THREE.Vector3(...v) : v?.isVector2 || v?.isVector3 || v?.isVector4 ? v.clone() : v }]));
+    const decl = Object.entries(own).map(([k, u]) => `uniform ${u.value?.isTexture ? 'sampler2D' : u.value?.isVector4 ? 'vec4' : u.value?.isVector3 || u.value?.isColor ? 'vec3' : u.value?.isVector2 ? 'vec2' : 'float'} ${k};`).join('');
+    const frag = Object.entries({ UNI: `${GLSL_NOISE}\n${decl}\n${post.uni || ''}`, UV: post.uv, COL: post.col, OUT: post.out }).reduce((s, [k, code]) => s.replace(`//@${k}\n`, () => `${code || ''}\n`), FinishShader.fragmentShader);
+    this.finish.material = new THREE.ShaderMaterial({ uniforms: { ...this.finish.uniforms, ...own }, vertexShader: FinishShader.vertexShader, fragmentShader: frag, depthTest: false, depthWrite: false });
+    return own;
+  }
+
   measure() {
     const w = Math.max(1, Math.round(window.visualViewport?.width || window.innerWidth));
     const h = Math.max(1, Math.round(window.visualViewport?.height || window.innerHeight));
@@ -214,8 +251,9 @@ export class SceneStage {
     if (!this.renderer || !this.active) return;
     const v = this.measure(), old = this.active.view;
     this.applySize(v);
-    // Si se gira el iPad, se vuelve a armar la escena con las nuevas medidas en el mismo segundo
-    if (old && Math.abs(old.safeW - v.safeW) > 0.5) {
+    // Si se gira el aparato o cambia la forma de la pantalla, la escena se vuelve a armar a la nueva medida en el mismo segundo (salvo que ya se esté despidiendo)
+    const going = this.active.left < NEVER || (this.active.end < NEVER && !this.active.opts.hold);
+    if (old && !going && (Math.abs(old.safeW - v.safeW) > 0.5 || Math.abs(v.w / old.w - 1) > 0.06 || Math.abs(v.h / old.h - 1) > 0.06)) {
       clearTimeout(this.rebuildTimer);
       this.rebuildTimer = setTimeout(() => { const a = this.active; if (a) this.play(a.def, a.person, { ...a.opts, at: a.t, paused: a.paused }); }, 220);
     }
@@ -251,11 +289,13 @@ export class SceneStage {
     this.camera.aspect = v.aspect;
     this.camera.updateProjectionMatrix();
     this.finish.uniforms.uAspect.value = v.aspect;
+    this.finish.uniforms.uRes.value.set(v.px, v.py);
     this.pxScale = (v.py * pr) / (2 * Math.tan((FOV * Math.PI) / 360));
   }
 
   /**
-   * Reproduce un diseño. opts: { hold: segundos en pantalla (0 = hasta que se cierre), at, paused }
+   * Reproduce un diseño. opts: { hold: segundos en pantalla (0 = se queda viva hasta que se cierre), at, paused }
+   * La despedida (def.bye segundos) solo ocurre al irse: al cumplirse `hold` o cuando se llama a leave().
    */
   async play(def, person, opts = {}) {
     this.ensure();
@@ -278,7 +318,7 @@ export class SceneStage {
     this.clear();
     const root = new THREE.Group();
     this.scene.add(root);
-    const a = { def, person, opts, view, root, trash: [], plates: [], t: opts.at || 0, last: performance.now(), frames: 0, slow: 0, cue: 0, paused: Boolean(opts.paused), ended: false };
+    const a = { def, person, opts, view, root, trash: [], plates: [], t: opts.at || 0, last: performance.now(), frames: 0, slow: 0, cue: 0, paused: Boolean(opts.paused), ended: false, end: opts.hold || NEVER, left: NEVER, cut: false };
     this.active = a;
     Object.assign(this.finish.uniforms.uFlashC.value, { r: 1, g: 1, b: 1 });
     this.finish.uniforms.uCut.value = this.finish.uniforms.uCutL.value = 0;
@@ -287,7 +327,9 @@ export class SceneStage {
     const ctx = {
       stage: this, scene: this.scene, root, view, photo, fonts, assets: Object.fromEntries(assets), rnd: seeded(41),
       person: { ...person, name: cleanName(person.nickname, cleanName(person.username)), level, top: topInfo(person) }, renderer: this.renderer, camera: this.camera, D: view.dist,
-      fx: this.finish.uniforms, bloom: this.bloom, env: (o) => { const t = this.envFrom(o); this.scene.environment = t; return t; }
+      /** Segundo en que empieza la despedida (NEVER mientras nadie la pide): cambia en marcha, hay que leerlo en cada cuadro */
+      get out() { return a.cut || a.end >= NEVER ? NEVER : a.end - (def.bye || FADE); },
+      vez: (t) => turn(a, t), fx: this.finish.uniforms, post: this.usePost(def.post), bloom: this.bloom, env: (o) => { const t = this.envFrom(o); this.scene.environment = t; return t; }
     };
     this.scene.background = new THREE.Color(def.background ?? 0x000000);
     this.scene.environmentIntensity = 1;
@@ -296,6 +338,7 @@ export class SceneStage {
     const u = this.finish.uniforms;
     u.uExposure.value = look.exposure; u.uVig.value = look.vig; u.uGrain.value = look.grain; u.uCA.value = look.ca; u.uSat.value = look.sat; u.uCon.value = look.con; u.uShadow.value.set(look.shadow);
     this.renderer.shadowMap.enabled = Boolean(def.shadows);
+    Object.assign(this.camera, { fov: FOV, near: def.near ?? 0.5, far: def.far ?? 90 });
     this.applySize(view);
     a.ready = false;
     a.run = def.build(ctx);
@@ -329,12 +372,21 @@ export class SceneStage {
     const rig = { x: 0, y: 0, z: 0, lx: 0, ly: 0, roll: 0, shake: 0 };
     a.run.update(t, rig, dt);
     a.emblem?.(t);
-    const total = a.opts.hold || 0;
-    u.uFade.value = Math.max(1 - clamp01(t / 0.35), total ? clamp01((t - total + 0.55) / 0.55) : 0);
+    u.uFade.value = Math.max(1 - clamp01(t / 0.35), clamp01((t - a.end + FADE) / FADE));
     const s = rig.shake;
     const n = (k) => Math.sin(t * 61 * k) * 0.6 + Math.sin(t * 97 * k + 2) * 0.4;
-    this.camera.position.set(rig.x + n(1) * s * 0.16, rig.y + n(1.27) * s * 0.16, a.view.dist + rig.z);
     this.camera.up.set(Math.sin(rig.roll + n(0.8) * s * 0.008), Math.cos(rig.roll), 0);
+    const fov = rig.fov || FOV;
+    if (this.camera.fov !== fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); this.pxScale = (this.finish.uniforms.uRes.value.y * this.density() * this.quality) / (2 * Math.tan((fov * Math.PI) / 360)); }
+    // Cámara libre: la escena dice dónde está (eye) y adónde mira (at), por ejemplo para volar entre árboles
+    if (rig.eye) {
+      this.camera.position.set(rig.eye[0] + n(1) * s * 0.16, rig.eye[1] + n(1.27) * s * 0.16, rig.eye[2]);
+      if (rig.up) this.camera.up.set(rig.up[0], rig.up[1], rig.up[2]);
+      this.camera.lookAt(rig.at[0], rig.at[1], rig.at[2]);
+      this.composer.render();
+      return;
+    }
+    this.camera.position.set(rig.x + n(1) * s * 0.16, rig.y + n(1.27) * s * 0.16, a.view.dist + rig.z);
     this.camera.lookAt(rig.lx + rig.x * 0.12, rig.ly + rig.y * 0.12, 0);
     // El fondo acompaña en parte a la cámara: conserva la profundidad y nunca se le ve el borde
     for (const pl of a.plates) {
@@ -357,22 +409,40 @@ export class SceneStage {
     const music = this.speed === 1 ? trackTime(a.def.id) : null;
     if (music === null) a.t += dt;
     else { const next = a.t + raw, gap = music - next; a.t = Math.abs(gap) > 0.08 ? music : next + gap * 0.1; }
-    syncTrack(a.def.id, a.t, this.soundOn());
+    if (a.left >= NEVER) syncTrack(a.def.id, a.t, this.soundOn(), a.def.beat);
     this.frame(dt);
     this.pace(a, raw);
-    const total = a.opts.hold || 0;
-    if (total && a.t >= total && !a.ended) { a.ended = true; this.stop(); }
+    if (a.t >= a.end && !a.ended) { a.ended = true; this.gone?.(); if (a.opts.hold) this.stop(); else a.paused = true; }
+  }
+
+  /**
+   * Va a cambiar lo que hay en pantalla: la escena se despide. La promesa se cumple cuando ya se fue.
+   * Si todavía estaba en plena entrada no hay nada que despedir y solo se funde.
+   */
+  leave() {
+    const a = this.active;
+    if (!a || !a.ready || a.ended) return Promise.resolve();
+    if (a.left >= NEVER) {
+      const b = turn(a, a.t), busy = a.def.beat?.whole && a.t > b.at - LEAD && a.t < b.at + a.def.beat.len ? b.at + a.def.beat.len - a.t : 0;
+      a.cut = a.t < (a.def.beat?.from ?? 0);
+      a.left = a.t;
+      a.end = Math.min(a.end, a.t + (a.cut ? FADE : busy + (a.def.bye || FADE)));
+      if (a.def.beat) stopTrack(a.end - a.t); // las de antes traen su final grabado en la música
+      this.farewell = new Promise((r) => { this.gone = () => { this.gone = null; r(); }; });
+    }
+    return this.farewell;
   }
 
   // Ir a un segundo exacto y quedarse quieto (sirve para revisar cada momento)
   seek(t) { if (!this.active) return; stopTrack(0.1); this.active.t = t; this.active.paused = true; this.frame(0.016); }
   resume() { if (this.active) { this.active.paused = false; this.active.last = performance.now(); } }
-  restart() { if (this.active) { stopTrack(0.06); this.active.t = 0; this.active.ended = false; this.resume(); } }
+  restart() { if (this.active) { stopTrack(0.06); Object.assign(this.active, { t: 0, ended: false, end: this.active.opts.hold || NEVER, left: NEVER, cut: false }); this.gone?.(); this.resume(); } }
 
   clear() {
     const a = this.active;
     if (!a) return;
     this.active = null;
+    this.gone?.();
     stopTrack();
     a.run?.dispose?.();
     this.scene.remove(a.root);
@@ -416,7 +486,7 @@ export function worldPlate(ctx, tex, depth, { z = -13, relief = 6, fx = '', unif
     vertexShader: `uniform sampler2D uDepth;uniform float uRelief,uCam,uZ;varying vec2 vUv;varying float vD;
       void main(){vUv=uv;vec4 p=modelMatrix*vec4(position,1.);float d=0.;if(uRelief>0.)d=texture2D(uDepth,uv).r;vD=d;float dz=d*uRelief;vec2 o=modelMatrix[3].xy;p.xy=o+(p.xy-o)*(uCam-uZ-dz)/(uCam-uZ);p.z+=dz;gl_Position=projectionMatrix*viewMatrix*p;}`,
     fragmentShader: `${GLSL_NOISE} uniform sampler2D uMap;uniform float uTime,uBright;uniform vec3 uTint;varying vec2 vUv;varying float vD;
-      ${Object.keys(uniforms).map((k) => `uniform ${uniforms[k].value?.isColor || uniforms[k].value?.isVector3 ? 'vec3' : 'float'} ${k};`).join('')}
+      ${Object.keys(uniforms).map((k) => `uniform ${uniforms[k].value?.isColor || uniforms[k].value?.isVector3 ? 'vec3' : uniforms[k].value?.isTexture ? 'sampler2D' : 'float'} ${k};`).join('')}
       void main(){vec2 uv=vUv;vec3 c=vec3(0.);
         ${fx.includes('SAMPLE') ? fx.replace('SAMPLE', 'c=texture2D(uMap,uv).rgb;') : `c=texture2D(uMap,uv).rgb;${fx}`}
         gl_FragColor=vec4(c*uTint*uBright,1.);}`

@@ -10,6 +10,12 @@ Cada mezcla une dos capas: un tema musical propio, compuesto para esa escena, y 
 
 Las fuentes que siguen, usadas en los efectos, tienen licencia CC0 1.0 (dominio público): se pueden usar y modificar, también con fines comerciales, sin permiso ni crédito obligatorio. Licencias comprobadas el 21 de diciembre de 2026.
 
+## Ascensos de la Parte 2 (23 de diciembre de 2026)
+
+- Diez usan temas de ACE-Step ya compuestos para el estudio que no se habían estrenado, reordenados por compases: Bosque de los Cuervos, Despertar, El Trono, Rey de los Mares, Horizonte de Sucesos, Golazo, Ciudad Neón, Tumba del Faraón, Drift al Atardecer y Máquina de Peluches.
+- Tres están escritos nota a nota en `compone13.py`: Jefe Final (consola de 16 bits), Pink City y Fiesta de Calaveras (trompetas, violines, arpa y tambor de las bibliotecas de abajo; las guitarras son modelo de cuerda).
+- El graznido, las gradas, el silbato, los motores, el derrape, la lluvia, los fuegos artificiales y los sonidos de consola están modelados en `efectos13.py`; no son grabaciones de nadie.
+
 ## Instrumentos
 
 - VSCO 2 Community Edition, Versilian Studios: https://github.com/sgossner/VSCO-2-CE
@@ -26,11 +32,13 @@ Las fuentes que siguen, usadas en los efectos, tienen licencia CC0 1.0 (dominio 
 - BookPageShuffle by Tomoyo Ichijouji: https://freesound.org/s/172304/
 - SFX_UnderWater by Perel: https://freesound.org/s/173439/
 - Cinematic Impact by deleted_user_3277771: https://freesound.org/s/177242/
+- Bonfire Being Lit by samararaine: https://freesound.org/s/186374/
 - Paper Crumpled 001 by razrox: https://freesound.org/s/197179/
 - Pop sound by deraj: https://freesound.org/s/202230/
 - hydraulics.wav by nuckan: https://freesound.org/s/212941/
 - sangsvan-short.aiff by PerMagnusLindborg: https://freesound.org/s/223697/
 - fire-whoosh.wav by hnhnh: https://freesound.org/s/244926/
+- Basic Fire Whoosh 2 by LookIMadeAThing: https://freesound.org/s/260555/
 - swoosh.wav by PorkMuncher: https://freesound.org/s/263595/
 - Ice break by humanoide9000: https://freesound.org/s/329744/
 - Metallic_Slamming_Heavy_Many.wav by mickyman5000: https://freesound.org/s/340598/
@@ -41,6 +49,7 @@ Las fuentes que siguen, usadas en los efectos, tienen licencia CC0 1.0 (dominio 
 - Volcano.wav by morganpurkis: https://freesound.org/s/385098/
 - Champagne Cork by KenRT: https://freesound.org/s/392624/
 - Page Turn 01 by LilMati: https://freesound.org/s/397548/
+- Fluttering by plasterbrain: https://freesound.org/s/402450/
 - Air release by davidlay1: https://freesound.org/s/416080/
 - Big Water Splash by qubodup: https://freesound.org/s/442773/
 - ice grinding cracking freezing designed.wav by kyles: https://freesound.org/s/452645/
@@ -52,6 +61,8 @@ Las fuentes que siguen, usadas en los efectos, tienen licencia CC0 1.0 (dominio 
 - Coin Spin - 6 by SpaceJoe: https://freesound.org/s/485743/
 - Lion.wav by GJ55GB: https://freesound.org/s/488348/
 - Deep whosh - Short by Khrinx: https://freesound.org/s/523978/
+- Birds Flapping Wings by Rickplayer: https://freesound.org/s/530479/
+- Thunderclap by Fission9: https://freesound.org/s/534023/
 - Bubbles 001.wav by ristooooo1: https://freesound.org/s/539823/
 - Dragon Roar.wav by Dreeme: https://freesound.org/s/546391/
 - Tiger Creature Roar Fantasy Monster SFX 201129_0081.wav by szegvari: https://freesound.org/s/546516/
@@ -75,6 +86,7 @@ Las fuentes que siguen, usadas en los efectos, tienen licencia CC0 1.0 (dominio 
 - Closing large metal door-003 by AudioPapkin: https://freesound.org/s/814881/
 - Coin_Spin_Drop_01 by artisan187: https://freesound.org/s/818514/
 - Book dropped on table by Valerie-Vivegnis: https://freesound.org/s/836521/
+- Closeup Thunder Strike 01 by loganzsound: https://freesound.org/s/840628/
 - Sword Swing 3 by Nomagician: https://freesound.org/s/840717/
 - Concrete Breaks Several Denoised by loganzsound: https://freesound.org/s/843339/
 - Caida Moneda Girando -  Spinning Coin Drop by Diim_1: https://freesound.org/s/854261/

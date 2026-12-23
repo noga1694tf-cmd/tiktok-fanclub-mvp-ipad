@@ -7,7 +7,7 @@ import { initMvpTray } from './mvpTray.js';
 import { createLiveStage, plateRotation } from './studio/live.js';
 import { PLATE_IDS } from './studio/catalog.js';
 import { personKey } from './studio/handles.js';
-import { SCENES } from './scenes/catalog.js';
+import { SCENES, sceneSeconds } from './scenes/catalog.js';
 import { topName } from './scenes/topInfo.js';
 import { unlockSceneAudio } from './scenes/audio.js';
 
@@ -320,11 +320,10 @@ function updateStageBanners(person, mode) {
 // Placas de Estudio en el mostrador (en Modo Tecno manda el escenario 3D, que es el que late con la música)
 const studioPlatesOn = () => config.mvpShowcaseStyle === 'studio' && !config.technoMode;
 const STUDIO_WATCHDOG_MS = 60000; // si una placa nunca avisa que terminó, se pasa a la siguiente
-const LEVEL_SCENE_SECONDS = 12;
 const SOLO_PLATE_SECONDS = 10; // placa pedida desde la pestaña «MVP»
 // En un Top 3 los puestos #3 y #2 pasan un poco antes para que el conjunto no se haga largo
 const TOP_EMBLEM_MS = 8000;
-const topSceneSeconds = (rank) => (Number(rank) === 1 ? LEVEL_SCENE_SECONDS : 10);
+const topPlateSeconds = (rank) => (Number(rank) === 1 ? 12 : 10);
 // Podio de trofeos, placas una por una o Ascensos (en Modo Tecno manda el escenario 3D, como en el mostrador)
 const topStyle = () => (config.top3DisplayStyle === 'scenes' && !config.technoMode ? 'scenes' : config.top3DisplayStyle === 'sequence' ? 'sequence' : 'podium');
 
@@ -549,7 +548,7 @@ async function playNextLevelUp() {
     : currentMode === 'levelup' && !config.technoMode && !String(event.source || '').startsWith('simulador:') ? ownScene(event) : '';
   const plateId = !sceneId && (isTop || event.isAscenso) ? event.plateId : '';
   if (sceneId || plateId) {
-    const seconds = isTop ? topSceneSeconds(event.rank) : sceneId ? LEVEL_SCENE_SECONDS : SOLO_PLATE_SECONDS;
+    const seconds = sceneId ? sceneSeconds(sceneId, isTop ? Number(event.rank) || 1 : 0) : isTop ? topPlateSeconds(event.rank) : SOLO_PLATE_SECONDS;
     clearTimeout(interruptTimer);
     interruptTimer = setTimeout(() => playNextLevelUp(), seconds * 1000 + SHOWCASE_LOAD_TIMEOUT_MS);
     updateStageBanners(event, currentMode);
@@ -561,7 +560,8 @@ async function playNextLevelUp() {
       engine.paused = true;
       $('stage-overlay').style.opacity = '0';
       clearTimeout(interruptTimer);
-      interruptTimer = setTimeout(() => playNextLevelUp(), seconds * 1000);
+      const bye = liveStage.bye;
+      interruptTimer = setTimeout(() => (bye ? sayGoodbye(token, bye) : playNextLevelUp()), (seconds - bye) * 1000);
       preloadNextTop(token);
       return;
     }
@@ -595,6 +595,13 @@ async function playNextLevelUp() {
   // Ya se mostró: darle su duración completa desde este momento
   if (interruptTimer) clearTimeout(interruptTimer);
   interruptTimer = setTimeout(() => playNextLevelUp(), displayMs);
+}
+
+// El Ascenso sigue vivo hasta que toca cambiar: entonces se despide y entra lo siguiente
+function sayGoodbye(token, bye) {
+  const next = () => { if (token !== showcasePlayToken) return; clearTimeout(interruptTimer); showcasePlayToken++; playNextLevelUp(); };
+  interruptTimer = setTimeout(next, (bye + 2.5) * 1000); // si el aparato va muy lento no se queda esperando
+  liveStage.leave().then(next);
 }
 
 // Mientras se ve un puesto del top se va bajando el Ascenso o la placa del siguiente

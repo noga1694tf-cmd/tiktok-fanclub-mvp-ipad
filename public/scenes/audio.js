@@ -55,21 +55,24 @@ export function trackTime(id) {
   return now?.id === id && ctx.state === 'running' ? ctx.currentTime - now.zero : null;
 }
 
-// Se llama en cada cuadro con el segundo exacto de la animación
-export function syncTrack(id, t, on) {
+// Se llama en cada cuadro con el segundo exacto de la animación.
+// loop { at, every, song }: la canción que se repite mientras la escena siga en pantalla (dura `song`, que son varios momentos fuertes seguidos)
+export function syncTrack(id, t, on, loop = null) {
   if (!on || !ctx || ctx.state !== 'running') { stopTrack(0.12); return; }
   const buffer = tracks.get(id)?.buffer;
   if (!buffer) return;
   if (now?.id === id && Math.abs(ctx.currentTime - now.zero - t) < DRIFT) return;
   stopTrack(0.06);
-  if (t < 0 || t >= buffer.duration - 0.05) return;
+  const dura = loop && (loop.song || loop.every), again = loop && buffer.duration >= loop.at + dura - 0.05, from = again && t >= loop.at + dura ? loop.at + ((t - loop.at) % dura) : t;
+  if (t < 0 || from >= buffer.duration - 0.05) return;
   const src = ctx.createBufferSource(), gain = ctx.createGain(), at = ctx.currentTime;
   src.buffer = buffer;
+  if (again) { src.loop = true; src.loopStart = loop.at; src.loopEnd = loop.at + dura; }
   gain.gain.setValueAtTime(t < 0.05 ? 1 : 0, at);
   gain.gain.linearRampToValueAtTime(1, at + 0.05);
   src.connect(gain);
   gain.connect(out);
-  src.start(at, t);
+  src.start(at, from);
   now = { id, src, gain, zero: at - t };
 }
 

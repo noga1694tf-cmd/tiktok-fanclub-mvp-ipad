@@ -599,6 +599,16 @@ function customPhotoUrlForUser(user) {
 const LIVE_MVP_REFRESH_MS = 10 * 60 * 1000;
 const liveMvpLastSync = new Map(); // handle/userId -> último refresco (ms)
 const liveMvpInFlight = new Map(); // handle/userId -> nivel que se está guardando ahora mismo (descargando foto)
+const liveMvpPhotoKey = new Map(); // handle/userId -> foto de TikTok que se guardó la última vez
+
+/** Identifica la foto dentro de la dirección de TikTok (lo demás —servidor, tamaño, firma— cambia en cada evento). */
+function livePhotoKey(url) {
+  try {
+    return new URL(url).pathname.split('/').pop().split('~')[0].replace(/\.(jpe?g|webp|png|image)$/i, '');
+  } catch {
+    return '';
+  }
+}
 
 function liveMvpSyncKey(fan, cleanHandle) {
   return (cleanHandle || (fan.userId ? `id:${fan.userId}` : '') || fan.nickname || '').toLowerCase();
@@ -626,15 +636,22 @@ async function upsertMvpFromLive(fan) {
     const lastSync = liveMvpLastSync.get(syncKey) || 0;
     // Si todavía no tiene su foto del LIVE guardada, se intenta cada minuto (no cada 10) mientras siga en el LIVE
     const missingPhoto = cleanHandle && fan.avatarUrl && !hasCustomPhoto(appState.mvps[knownIdx]) && !hasLivePhoto(cleanHandle);
-    const waitMs = missingPhoto ? LIVE_PHOTO_MISSING_RETRY_MS : LIVE_MVP_REFRESH_MS;
+    // Cambió su foto en TikTok: se actualiza ya, sin esperar los 10 min ni a que quede en un top
+    const photoKey = livePhotoKey(fan.avatarUrl);
+    const changedPhoto = Boolean(photoKey && liveMvpPhotoKey.has(syncKey) && liveMvpPhotoKey.get(syncKey) !== photoKey);
+    const waitMs = missingPhoto || changedPhoto ? LIVE_PHOTO_MISSING_RETRY_MS : LIVE_MVP_REFRESH_MS;
     if (!leveledUp && Date.now() - lastSync < waitMs) return;
   }
 
   liveMvpLastSync.set(syncKey, Date.now());
   if (liveMvpLastSync.size > 500) {
     const oldestKey = liveMvpLastSync.keys().next().value;
-    if (oldestKey !== undefined) liveMvpLastSync.delete(oldestKey);
+    if (oldestKey !== undefined) {
+      liveMvpLastSync.delete(oldestKey);
+      liveMvpPhotoKey.delete(oldestKey);
+    }
   }
+  if (livePhotoKey(fan.avatarUrl)) liveMvpPhotoKey.set(syncKey, livePhotoKey(fan.avatarUrl));
 
   liveMvpInFlight.set(syncKey, fanLevel);
   try {
@@ -2181,6 +2198,15 @@ io.on('connection', async (socket) => {
     if (++voiceDiagCount > 40) return;
     const clean = (v, max) => String(v || '').replace(/[\r\n\t]+/g, ' ').slice(0, max);
     console.log(`[Voz] ${clean(d?.device, 24)} ${clean(d?.kind, 16)}: ${clean(d?.text, 140)}`);
+  });
+
+  // Una pantalla no pudo mostrar el Ascenso o la placa que tocaba: queda en el registro para saber por qué
+  let problemCount = 0;
+  socket.on('showcase:problem', (d) => {
+    if (++problemCount > 30) return;
+    const design = String(d?.design || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 24);
+    const secs = Math.min(99, Math.max(0, Number(d?.ms) || 0) / 1000).toFixed(1);
+    if (design) detector.logDebug(`⚠️ Una pantalla no mostró «${design}» (${d?.late ? 'tardó demasiado en cargar' : 'falló al cargar'}: ${secs} s)`);
   });
 
   const host = socket.handshake.headers.host || `localhost:${PORT}`;

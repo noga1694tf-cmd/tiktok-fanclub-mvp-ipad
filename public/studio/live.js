@@ -216,12 +216,14 @@ export function createLiveStage({ getConfig, isSoundOn, onPlateDone, onPrepareNe
   }
 
   // Va bajando lo del siguiente puesto mientras se ve el actual, para que entre sin espera
-  async function preloadScene(id, person) {
+  async function preloadScene(id, person = null, calm = null) {
     try {
       if (!sceneMod) sceneMod = await import('../scenes/index.js');
       const st = scenes, def = await sceneMod.loadScene(id);
-      if (st && st === scenes) await st.preload(def, person);
-    } catch { /* se vuelve a intentar al mostrarla */ }
+      if (person && st && st === scenes) await st.preload(def, person);
+      else await sceneMod.fetchScene(id, calm); // todavía no hay escenario 3D (el puesto anterior salió con una placa): igual se bajan sus archivos
+      return true;
+    } catch { return false; /* se vuelve a intentar al mostrarla */ }
   }
   async function preloadPlate(id, person) {
     try {

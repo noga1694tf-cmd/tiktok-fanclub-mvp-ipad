@@ -23,10 +23,10 @@ Lee también `_taller_ascensos/NOTAS_PRIVADAS.md`, con los cuidados de esa PC.
 
 ## 3. Estado
 
-- **Última versión publicada en Render:** 3.4.0 (`0b37d84`).
-- **Sin publicar en Render:** versión 3.5.0, con 13 Ascensos nuevos («Parte 2»), su música y sus efectos, 3.5.1, que reduce el tráfico, y 3.5.2, que permite usar Railway.
-- **Render estaba suspendido** el 23 de diciembre de 2026 por agotar los 5 GB de tráfico del mes. El límite se renueva el día 1. Ver «Que el tráfico no se agote» en `GUIA_ACTUALIZACIONES.md`.
-- **Mudanza a Railway:** el código está listo y los pasos están en `MUDANZA_A_RAILWAY.md`. No dejes Render y Railway encendidos a la vez: comparten la base de datos.
+- **La página funciona en Railway** desde el 23 de diciembre de 2026: `https://tiktok-fanclub-mvp-ipad-production.up.railway.app`. Subir a GitHub no publica: el despliegue automático está desactivado y se publica a mano en Railway. Pasos de la mudanza en `MUDANZA_A_RAILWAY.md`.
+- **Render quedó suspendido** (última versión publicada allí: 3.4.0) por agotar los 5 GB de tráfico del mes. No dejes Render y Railway encendidos a la vez: comparten la base de datos.
+- **3.5.3, sin publicar todavía:** TikTok cambió dónde manda el nivel del club (`badgeList` con `sceneType` 10: ahora `combine.str` es el nombre del club y el nivel va en `privilegeLogExtra.level`). Sin este arreglo, quien participa sale como nivel 0: no se agregan MVP nuevos ni se actualizan sus fotos. Un evento sin insignia no significa nivel 0: no lo uses para calcular subidas.
+- **También en 3.5.3:** los Ascensos asignados se bajan de a uno mientras no hay nada especial en pantalla (`warmScenes` en `public/app.js`) y esperan hasta 18 s antes de rendirse. Antes, si el puesto anterior del top salía con una placa, el Ascenso empezaba a bajar cuando ya le tocaba y con internet lento salía el emblema clásico. Si una pantalla no puede mostrar uno, el registro dice cuál y por qué.
 - **Falta la opinión de la persona usuaria** sobre el fútbol nuevo, el faraón y la música.
 - **Falta probar** la Parte 2 en el iPad real con Safari. En la PC va a unos 60 cuadros por segundo.
 - La persona usuaria pidió publicar la 3.5.0 en Render cuando se pueda.

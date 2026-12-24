@@ -133,6 +133,7 @@ let isInterrupting = false;
 let showcasePlayToken = 0;
 // Máximo de espera para cargar una placa o el podio 3D antes de pasar al respaldo
 const SHOWCASE_LOAD_TIMEOUT_MS = 10000;
+const SCENE_LOAD_TIMEOUT_MS = 18000; // un Ascenso pesa más que una placa: mejor esperarlo un poco que cambiarlo por otra cosa
 // El Top 3 de cada batalla PK se queda 20s en pantalla y luego vuelve sola a la pantalla normal
 const BATTLE_TOP3_DURATION_MS = 20000;
 // Si el podio 3D no carga, las 3 placas de respaldo suman lo mismo (#3 → #2 → #1)
@@ -555,12 +556,16 @@ async function playNextLevelUp() {
   const plateId = !sceneId && (isTop || event.isAscenso) ? event.plateId : '';
   if (sceneId || plateId) {
     const seconds = sceneId ? sceneSeconds(sceneId, isTop ? Number(event.rank) || 1 : 0) : isTop ? topPlateSeconds(event.rank) : SOLO_PLATE_SECONDS;
+    const patience = sceneId ? SCENE_LOAD_TIMEOUT_MS : SHOWCASE_LOAD_TIMEOUT_MS, askedAt = performance.now();
     clearTimeout(interruptTimer);
-    interruptTimer = setTimeout(() => playNextLevelUp(), seconds * 1000 + SHOWCASE_LOAD_TIMEOUT_MS);
+    interruptTimer = setTimeout(() => playNextLevelUp(), seconds * 1000 + patience);
     updateStageBanners(event, currentMode);
     if (isTop) { engine.paused = true; $('stage-overlay').style.opacity = '0'; } // el cartel del puesto ya tapa la pantalla
     const shown = sceneId ? liveStage.playScene(sceneId, event, { hold: seconds }) : liveStage.playPlate(plateId, event, { hold: seconds });
-    const ok = await Promise.race([shown, new Promise((r) => setTimeout(() => r(false), SHOWCASE_LOAD_TIMEOUT_MS))]);
+    const ok = await Promise.race([shown, new Promise((r) => setTimeout(() => r('late'), patience))]).then((r) => {
+      if (r !== true && token === showcasePlayToken) socket.emit('showcase:problem', { design: sceneId || plateId, late: r === 'late', ms: Math.round(performance.now() - askedAt) });
+      return r === true;
+    });
     if (token !== showcasePlayToken) return;
     if (ok) {
       engine.paused = true;
@@ -608,6 +613,29 @@ function sayGoodbye(token, bye) {
   const next = () => { if (token !== showcasePlayToken) return; clearTimeout(interruptTimer); showcasePlayToken++; playNextLevelUp(); };
   interruptTimer = setTimeout(next, (bye + 2.5) * 1000); // si el aparato va muy lento no se queda esperando
   liveStage.leave().then(next);
+}
+
+// Los Ascensos asignados se van bajando de a uno, sin prisa, mientras no hay nada especial en pantalla: así salen al momento
+// cuando su dueño sube de nivel o queda en un top. Cada aparato los baja una sola vez (quedan guardados en el navegador).
+const warmedScenes = new Set();
+let warmingScenes = false;
+async function warmScenes() {
+  if (warmingScenes) return;
+  warmingScenes = true;
+  try {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), tries = new Map();
+    const calm = async () => { while (isInterrupting) await wait(1000); };
+    for (;;) {
+      await calm();
+      // Primero los de quienes van arriba ahora mismo (son los que pueden salir en el próximo top)
+      const b = lastLiveStats?.battle || {}, up = [b.currentTop3, lastLiveStats?.topDonors, lastLiveStats?.topTappers, lastLiveStats?.topChatters].flatMap((l) => (l || []).slice(0, 3));
+      const id = [...up.map(ownScene), ...Object.values(config.levelScenes || {})].find((s) => SCENES.some((x) => x.id === s) && !warmedScenes.has(s) && (tries.get(s) || 0) < 2);
+      if (!id || !config.isPoweredOn) return;
+      tries.set(id, (tries.get(id) || 0) + 1);
+      if (await liveStage.preloadScene(id, null, calm)) warmedScenes.add(id);
+      await wait(1000);
+    }
+  } finally { warmingScenes = false; }
 }
 
 // Mientras se ve un puesto del top se va bajando el Ascenso o la placa del siguiente
@@ -959,6 +987,7 @@ function applyConfig(nextCfg) {
   config = { ...config, ...nextCfg };
   const studioChanged = studioShown !== studioPlatesOn(); // se compara con lo que hay en pantalla: el Studio cambia la configuración antes de que responda el servidor
   if (!config.isPoweredOn) showClassicStage();
+  else if (nextCfg?.levelScenes || nextCfg?.isPoweredOn) setTimeout(warmScenes, 4000); // se asignó un Ascenso nuevo
   refreshGalleries();
 
   sound.enabled = Boolean(config.soundEnabled);
@@ -1466,6 +1495,7 @@ socket.on('init', (data) => {
   if (!currentPerson && mvps.length > 0) showMvpAt(0, false);
   // Adelantar en segundo plano lo que va a salir: las placas de los MVP, las fuentes y el podio si los tops lo usan
   setTimeout(preloadPlates, 1200);
+  setTimeout(warmScenes, 8000);
   setTimeout(async () => { if (topStyle() === 'podium' || (await freeAssets())) engine.preloadRoyalPodium(); }, 2400);
 });
 

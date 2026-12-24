@@ -24,10 +24,11 @@ Lee también `_taller_ascensos/NOTAS_PRIVADAS.md`, con los cuidados de esa PC.
 ## 3. Estado
 
 - **Última versión publicada en Render:** 3.4.0 (`0b37d84`).
-- **En `main`, sin publicar:** versión 3.5.0, con 13 Ascensos nuevos («Parte 2»), su música y sus efectos.
+- **Sin publicar en Render:** versión 3.5.0, con 13 Ascensos nuevos («Parte 2»), su música y sus efectos, y 3.5.1, que reduce el tráfico.
+- **Render estaba suspendido** el 23 de diciembre de 2026 por agotar los 5 GB de tráfico del mes. El límite se renueva el día 1. Ver «Que el tráfico de Render no se agote» en `GUIA_ACTUALIZACIONES.md`.
 - **Falta la opinión de la persona usuaria** sobre el fútbol nuevo, el faraón y la música.
 - **Falta probar** la Parte 2 en el iPad real con Safari. En la PC va a unos 60 cuadros por segundo.
-- **Nadie ha autorizado** publicar la 3.5.0 en Render.
+- La persona usuaria pidió publicar la 3.5.0 en Render cuando se pueda.
 
 ## 4. Arrancar
 
@@ -46,6 +47,7 @@ Abre `http://localhost:3000`. Se usó Node 26. Las variables de `.env.example` s
 - `public/app.js`: pantalla principal y Studio. `public/mvpTray.js`: pestaña MVP del borde.
 - `public/scenes/`: Ascensos. `stage.js` es el motor, `kit.js` las utilidades, `catalog.js` la lista, `designs/<id>.js` cada escena y `audio.js` la música.
 - `public/studio/`: Placas de Estudio en 2D.
+- `lib/assetMap.js` y `public/assets.js`: dirección y huella de los archivos pesados. Cárgalos siempre con `loadAsset`, `fetchAsset` o `assetUrl`, y ejecuta `npm run huellas` antes de guardar en git si cambias alguno.
 - `scripts/sonido_escenas/LEEME.md`: cómo se hizo la música. Créditos en `public/scenes/sound/CREDITOS.md`.
 - `GUIA_ACTUALIZACIONES.md`: versiones y aviso de actualización.
 

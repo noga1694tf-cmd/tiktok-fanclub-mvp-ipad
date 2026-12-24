@@ -1,5 +1,7 @@
 // Banda sonora de las Escenas MVP: una mezcla por diseño, con tema propio y grabaciones reales (fuentes en sound/CREDITOS.md)
 // y pegada al reloj de la animación. Si la animación salta, se repite o se detiene, el sonido la sigue.
+import { fetchAsset } from '../assets.js';
+
 const KEEP = 3;      // mezclas en memoria: cada una ocupa unos 5 MB ya abierta
 const DRIFT = 0.14;  // segundos de desfase que se toleran antes de recolocar el sonido
 let ctx = null, out = null, now = null;
@@ -30,7 +32,7 @@ export function loadTrack(id, url = `/scenes/sound/${id}.mp3`) {
   if (tr) tracks.delete(id);
   else {
     tr = { buffer: null };
-    tr.ready = fetch(url).then((r) => { if (!r.ok) throw new Error(`sonido ${r.status}`); return r.arrayBuffer(); }).then(decode).then((b) => { tr.buffer = b; return b; })
+    tr.ready = fetchAsset(url).then(decode).then((b) => { tr.buffer = b; return b; })
       .catch((err) => { tracks.delete(id); console.warn('[Escenas MVP] Sin sonido para', id, err); return null; });
   }
   tracks.set(id, tr);

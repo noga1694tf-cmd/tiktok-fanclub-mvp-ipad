@@ -2,6 +2,7 @@
 import { SCENES } from './scenes/catalog.js';
 import { PLATES } from './studio/catalog.js';
 import { personKey } from './studio/handles.js';
+import { setImage } from './assets.js';
 
 const el = (tag, cls = '', props = {}) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, props);
 
@@ -65,7 +66,7 @@ function picture(m, sceneId) {
   if (hole.r) ph.style.borderRadius = hole.r;
   if (hole.rot) ph.style.transform = `translate(-50%, -50%) rotate(${hole.rot}deg)`;
   if (hole.heart) { ph.style.borderRadius = '0'; ph.style.webkitClipPath = ph.style.clipPath = HEART; }
-  art.append(el('img', 'mt-thumb', { src: `/scenes/thumbs/${sceneId}.webp`, alt: '', loading: 'lazy', width: 384, height: 512 }), ph);
+  art.append(setImage(el('img', 'mt-thumb', { alt: '', loading: 'lazy', width: 384, height: 512 }), `/scenes/thumbs/${sceneId}.webp`), ph);
   pic.append(art);
   return pic;
 }

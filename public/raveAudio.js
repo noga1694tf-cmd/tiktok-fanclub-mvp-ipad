@@ -1,3 +1,5 @@
+import { assetUrl, ownUrl } from './assets.js';
+
 /**
  * Reproductor de audio Tecno/Rave con analizador FFT de Contraste Dinámico (Web Audio API).
  * Calibra la energía contra el PICO REAL móvil de la propia canción (`rollingPeak`),
@@ -34,10 +36,10 @@ export class TechnoRavePlayer {
   ensureElements() {
     if (!this.audio) {
       const el = new Audio();
-      el.src = this.src;
+      el.crossOrigin = 'anonymous'; // antes de src: la canción puede venir de la copia externa
+      el.src = assetUrl(this.src);
       el.loop = true;
       el.preload = 'auto';
-      el.crossOrigin = 'anonymous';
       el.volume = this.volume;
       this.audio = el;
     }
@@ -87,7 +89,12 @@ export class TechnoRavePlayer {
       }
       if (this.audio) {
         this.audio.volume = this.volume;
-        await this.audio.play();
+        await this.audio.play().catch((err) => {
+          // Si la copia externa falla, la canción sale de este servidor
+          if (err?.name === 'NotAllowedError' || this.audio.src.startsWith(location.origin)) throw err;
+          this.audio.src = ownUrl(this.src);
+          return this.audio.play();
+        });
         this.isPlaying = true;
         return true;
       }

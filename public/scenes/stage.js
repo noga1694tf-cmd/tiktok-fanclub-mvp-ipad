@@ -9,6 +9,7 @@ import { UnrealBloomPass } from '/vendor/three/examples/jsm/postprocessing/Unrea
 import { rankEmblem } from './top.js';
 import { topInfo } from './topInfo.js';
 import { loadTrack, syncTrack, stopTrack, trackTime } from './audio.js';
+import { loadAsset, fetchAsset } from '../assets.js';
 
 const ASSETS = '/scenes/assets/';
 const FOV = 30;
@@ -146,18 +147,18 @@ export class SceneStage {
 
   // ---- carga
   async font(name) {
-    if (!this.fonts[name]) this.fonts[name] = new FontLoader().loadAsync(`/fonts/${name}.typeface.json`);
+    if (!this.fonts[name]) this.fonts[name] = loadAsset(`/fonts/${name}.typeface.json`, (u) => new FontLoader().loadAsync(u));
     return this.fonts[name];
   }
   async texture(file, { data = false, repeat = false } = {}) {
-    const t = await this.tex.loadAsync(ASSETS + file);
+    const t = await loadAsset(ASSETS + file, (u) => this.tex.loadAsync(u));
     t.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace;
     t.anisotropy = 4;
     if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     return t;
   }
   async model(file) {
-    const g = await this.gltf.loadAsync(ASSETS + file);
+    const g = await loadAsset(ASSETS + file, (u) => this.gltf.loadAsync(u));
     g.scene.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
     g.scene.animations = g.animations; // los movimientos viajan con el modelo
     return g.scene;
@@ -204,7 +205,7 @@ export class SceneStage {
       ...['Montserrat', ...(def.fonts || [])].map((f) => this.font(f)),
       this.photo(person),
       this.soundOn() ? loadTrack(def.id) : null,
-      ...Object.values(def.assets || {}).map((f) => fetch(ASSETS + (Array.isArray(f) ? f[0] : f)).then((r) => r.blob()))
+      ...Object.values(def.assets || {}).map((f) => fetchAsset(ASSETS + (Array.isArray(f) ? f[0] : f)))
     ]);
   }
 

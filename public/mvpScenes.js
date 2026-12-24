@@ -5,6 +5,7 @@
 import { SCENES, SCENE_PARTS } from './scenes/catalog.js';
 import { PLATES } from './studio/catalog.js';
 import { personKey } from './studio/handles.js';
+import { setImage } from './assets.js';
 
 const DEMO = { id: 'demo', nickname: 'Static Shock', username: 'staticshock', level: 50, avatarUrl: '/scenes/assets/demo.webp' };
 const HIDE_UI_MS = 3200;
@@ -54,7 +55,7 @@ function createGallery({ items, parts, base, load, person, action, badge, soundO
     const card = el('article', 'scene-card'), play = el('button', 'scene-card-play', { type: 'button' });
     play.setAttribute('aria-label', `Ver ${s.name}`);
     const pic = el('span', 'scene-card-pic');
-    pic.append(el('img', '', { src: `${base}/thumbs/${s.id}.webp`, alt: '', loading: 'lazy', width: 384, height: 512 }), el('span', 'scene-card-num', { textContent: String(i + 1) }));
+    pic.append(setImage(el('img', '', { alt: '', loading: 'lazy', width: 384, height: 512 }), `${base}/thumbs/${s.id}.webp`), el('span', 'scene-card-num', { textContent: String(i + 1) }));
     const b = badge?.(s);
     if (b) pic.append(el('span', 'scene-card-badge', { textContent: b }));
     const txt = el('span', 'scene-card-text');

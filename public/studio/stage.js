@@ -2,6 +2,7 @@
 // A diferencia de las Escenas de nivel, aquí se pinta directo en colores de pantalla y con un solo acabado: gasta mucho menos.
 import { THREE, clamp01, seeded, disposeTree } from '../scenes/kit.js';
 import { SceneStage } from '../scenes/stage.js';
+import { loadAsset, fetchAsset } from '../assets.js';
 import { cleanName, setDetail } from './kit2d.js';
 import { loadTrack, syncTrack, stopTrack, trackTime } from '../scenes/audio.js';
 import { topInfo } from '../scenes/topInfo.js';
@@ -69,13 +70,11 @@ export class StudioStage extends SceneStage {
   // Modelos compactos (.bin): se devuelven los bytes tal cual y la placa arma su geometría
   async asset(file, opts) {
     if (!file.endsWith('.bin')) return this.texture(file, opts);
-    const r = await fetch(DIR + file);
-    if (!r.ok) throw new Error(`${file}: ${r.status}`);
-    return r.arrayBuffer();
+    return fetchAsset(DIR + file);
   }
 
   async texture(file, { repeat = false, pixel = false, mip = true } = {}) {
-    const t = await this.tex.loadAsync(DIR + file);
+    const t = await loadAsset(DIR + file, (u) => this.tex.loadAsync(u));
     t.colorSpace = THREE.NoColorSpace;
     t.anisotropy = 4;
     t.generateMipmaps = mip && !pixel;
@@ -167,7 +166,7 @@ export class StudioStage extends SceneStage {
     await Promise.all([
       ...['Montserrat', ...(def.fonts || [])].map((f) => this.font(f)),
       this.photo(person),
-      ...Object.values(def.assets || {}).map((f) => fetch(DIR + [].concat(f)[0]).then((r) => r.arrayBuffer())),
+      ...Object.values(def.assets || {}).map((f) => fetchAsset(DIR + [].concat(f)[0])),
       this.soundOn(opts) ? loadTrack(def.id, `/studio/sound/${def.id}.mp3`) : null
     ]);
   }

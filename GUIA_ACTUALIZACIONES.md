@@ -16,7 +16,8 @@ Para evitarlo, este proyecto ya incluye un sistema automático de huellas (`lib/
    - `public/index.html`, `public/control.html`, `public/styles.css`, `public/app.js`, `public/plaque3d.js`, `public/animations.js`
    - `public/models/plaques_meta.json` y los 6 archivos 3D `public/models/plaque_1.glb` … `plaque_6.glb`.
 2. **Cabeceras HTTP anti-caché:**
-   Los archivos `.html`, `.js`, `.css` y `.json` se envían con `Cache-Control: no-cache, no-store, must-revalidate`, y todos los modelos `.glb`, fuentes 3D y máscaras holográficas se descargan con `?v=<buildId>`.
+   Los `.html` no se guardan nunca. Los `.js`, `.css` y `.json` se preguntan siempre al servidor, que solo los reenvía si cambiaron.
+   Los archivos pesados (modelos `.glb`, dibujos, música y letras 3D) se piden con `?v=<huella de su contenido>` y se guardan un año: al publicar solo se vuelve a bajar lo que de verdad cambió (`lib/assetMap.js` y `public/assets.js`).
 3. **Aviso automático en pantalla y en el iPad:**
    - El iPad compara su versión con la del servidor al reconectar por Socket.IO y cada **60 segundos** (`GET /api/version`).
    - En cuanto detecta un cambio, aparece el aviso superior **«✨ Nueva actualización disponible — [Actualizar ahora]»**.
@@ -45,7 +46,15 @@ Para evitarlo, este proyecto ya incluye un sistema automático de huellas (`lib/
    & "H:\Blender\blender.exe" --factory-startup --background --python scripts/blender_build_plaques.py
    ```
 2. Confirma que se actualizaron los 6 archivos en `public/models/plaque_1..6.glb` y `public/models/plaques_meta.json`.
-3. **Reinicia el servidor:** al cambiar el tamaño/fecha de los `.glb` y `plaques_meta.json`, el `buildId` cambia automáticamente y obliga al iPad a descargar los nuevos modelos 3D con `?v=<buildId>` (nunca mezcla un `.glb` viejo con coordenadas nuevas).
+3. Ejecuta `npm run huellas` antes de guardar en git, también si cambiaste dibujos, música o letras.
+4. **Reinicia el servidor:** cada archivo cambiado tiene una huella nueva y el iPad baja solo ese (nunca mezcla un `.glb` viejo con coordenadas nuevas).
+
+### C. Que el tráfico de Render no se agote
+El plan gratuito incluye 5 GB al mes, y al pasarse Render suspende la web hasta el mes siguiente. Por eso:
+- Se adelantan solo las placas de los niveles que hay en la lista de MVP; las demás se bajan cuando hacen falta.
+- Los archivos pesados pueden salir de **GitHub Pages**, que no gasta ese tráfico. Se activa una sola vez en GitHub: **Settings → Pages → Deploy from a branch → `main` / `(root)`**.
+- En Render se usa sola en cuanto existe la copia (lo comprueba cada pocos minutos). Otra dirección se pone en `ASSET_BASE_URL`; con `ASSET_BASE_URL=0` se apaga.
+- Si la copia falla, falta un archivo o es de otra versión, ese archivo lo sirve Render como siempre.
 
 ---
 

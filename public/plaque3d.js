@@ -8,6 +8,7 @@ import { EffectComposer } from '/vendor/three/examples/jsm/postprocessing/Effect
 import { RenderPass } from '/vendor/three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '/vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '/vendor/three/examples/jsm/postprocessing/OutputPass.js';
+import { loadAsset, freeAssets } from './assets.js';
 
 const FONT_MAP = {
   Cinzel: '/fonts/Cinzel.typeface.json',
@@ -1117,25 +1118,34 @@ export class BlenderPlaqueEngine {
     if (buildId) this.assetVersion = String(buildId);
   }
 
-  async preloadAllAssets(collection = 'plaques') {
+  // Adelanta solo las placas de la gente que va a salir (sus niveles); las demás se bajan si hacen falta.
+  // Cuando los archivos salen de la copia externa se adelantan todas, porque no gastan el tráfico del servidor.
+  async preloadPlates(collection = 'plaques', levels = []) {
+    const capsules = collection === 'capsules', wanted = new Set(levels.map(levelToPlaqueIndex));
+    const key = `${collection}:${[...wanted].sort().join()}`;
+    if (this.preloadKey === key) return;
+    this.preloadKey = key;
     try {
-      if (collection === 'capsules') {
-        const cMeta = await this.ensureCapsuleMetadata();
-        for (const c of cMeta.capsules || []) {
-          await this.loadCapsuleModel(c);
-          await new Promise((r) => setTimeout(r, 80));
-        }
-      } else {
-        const meta = await this.ensureMetadata();
-        for (const p of meta.plaques || []) {
-          await this.loadPlaqueModel(p);
-          await new Promise((r) => setTimeout(r, 80));
-        }
+      const list = (capsules ? (await this.ensureCapsuleMetadata()).capsules : (await this.ensureMetadata()).plaques) || [];
+      const rest = (await freeAssets()) ? list.filter((p) => !wanted.has(p.index)) : [];
+      for (const p of [...list.filter((q) => wanted.has(q.index)), ...rest]) {
+        if (this.preloadKey !== key) return; // cambió la lista o la colección
+        await (capsules ? this.loadCapsuleModel(p) : this.loadPlaqueModel(p));
+        await new Promise((r) => setTimeout(r, 80));
       }
       for (const fName of ['Cinzel', 'Orbitron', 'BebasNeue', 'Montserrat', 'PlayfairDisplay']) {
         await this.loadFont(fName);
       }
-    } catch { /* precarga silenciosa en segundo plano */ }
+    } catch {
+      this.preloadKey = ''; // precarga silenciosa en segundo plano: se reintenta con el siguiente cambio
+    }
+  }
+
+  // Si la misma placa se pide dos veces a la vez (precarga y pantalla), se baja una sola vez
+  once(key, load) {
+    if (!this.loading) this.loading = new Map();
+    if (!this.loading.has(key)) this.loading.set(key, load().finally(() => this.loading.delete(key)));
+    return this.loading.get(key);
   }
 
   async ensureMetadata() {
@@ -1739,18 +1749,20 @@ export class BlenderPlaqueEngine {
 
   async loadCapsuleModel(capMeta) {
     const idx = capMeta.index;
-    if (this.capsuleCache.has(idx)) return this.capsuleCache.get(idx);
+    return this.capsuleCache.get(idx) || this.once(`capsule:${idx}`, () => this.buildCapsuleModel(capMeta));
+  }
 
-    const cacheBust = `?v=${encodeURIComponent(this.assetVersion)}`;
-    const gltf = await this.gltfLoader.loadAsync(capMeta.glbUrl + cacheBust);
+  async buildCapsuleModel(capMeta) {
+    const idx = capMeta.index;
+    const gltf = await loadAsset(capMeta.glbUrl, (u) => this.gltfLoader.loadAsync(u));
     const sceneGroup = gltf.scene;
 
-    const energyTex = await this.texLoader.loadAsync(capMeta.energyMaskUrl + cacheBust);
+    const energyTex = await loadAsset(capMeta.energyMaskUrl, (u) => this.texLoader.loadAsync(u));
     energyTex.flipY = false;
     this.capsuleEnergyTexCache.set(idx, energyTex);
 
     if (!this.capsuleBackMaskTex) {
-      const bmTex = await this.texLoader.loadAsync(capMeta.backMaskUrl + cacheBust);
+      const bmTex = await loadAsset(capMeta.backMaskUrl, (u) => this.texLoader.loadAsync(u));
       bmTex.flipY = false;
       this.capsuleBackMaskTex = bmTex;
     }
@@ -1831,20 +1843,22 @@ export class BlenderPlaqueEngine {
   async loadFont(fontName) {
     const key = FONT_MAP[fontName] ? fontName : 'Cinzel';
     if (this.fontCache.has(key)) return this.fontCache.get(key);
-    const font = await this.fontLoader.loadAsync(`${FONT_MAP[key]}?v=${encodeURIComponent(this.assetVersion)}`);
+    const font = await loadAsset(FONT_MAP[key], (u) => this.fontLoader.loadAsync(u));
     this.fontCache.set(key, font);
     return font;
   }
 
   async loadPlaqueModel(plaqueMeta) {
     const idx = plaqueMeta.index;
-    if (this.glbCache.has(idx)) return this.glbCache.get(idx);
+    return this.glbCache.get(idx) || this.once(`plaque:${idx}`, () => this.buildPlaqueModel(plaqueMeta));
+  }
 
-    const cacheBust = `?v=${encodeURIComponent(this.assetVersion)}`;
-    const gltf = await this.gltfLoader.loadAsync(plaqueMeta.glbUrl + cacheBust);
+  async buildPlaqueModel(plaqueMeta) {
+    const idx = plaqueMeta.index;
+    const gltf = await loadAsset(plaqueMeta.glbUrl, (u) => this.gltfLoader.loadAsync(u));
     const sceneGroup = gltf.scene;
 
-    const holoTex = await this.texLoader.loadAsync(plaqueMeta.holoMaskUrl + cacheBust);
+    const holoTex = await loadAsset(plaqueMeta.holoMaskUrl, (u) => this.texLoader.loadAsync(u));
     holoTex.flipY = false;
     this.holoTexCache.set(idx, holoTex);
 
@@ -2624,6 +2638,7 @@ export class BlenderPlaqueEngine {
       this.clearPodiumDynamicNodes();
     }
     this.currentRenderState = { person, config, isLevelUp };
+    const request = (this.plaqueRequest = (this.plaqueRequest || 0) + 1);
     const collection = config.activeCollection === 'capsules' ? 'capsules' : 'plaques';
     const collectionChanged = this.activeCollection !== collection;
     this.activeCollection = collection;
@@ -2708,23 +2723,24 @@ export class BlenderPlaqueEngine {
 
     const modelKey = `${collection}:${pIdx}`;
     if (this.currentPlaqueIndex !== modelKey) {
+      // La placa anterior se queda en pantalla hasta que la nueva está lista; si mientras tanto se pidió otra, gana la última
+      const loadedModel = await (collection === 'capsules' ? this.loadCapsuleModel(plaqueMeta) : this.loadPlaqueModel(plaqueMeta));
+      if (request !== this.plaqueRequest) return;
       this.currentPlaqueIndex = modelKey;
       while (this.modelContainer.children.length > 0) {
         this.modelContainer.remove(this.modelContainer.children[0]);
       }
       if (collection === 'capsules') {
-        const loadedCap = await this.loadCapsuleModel(plaqueMeta);
-        this.modelContainer.add(loadedCap.group);
-        this.activeCapsuleEntry = loadedCap;
+        this.modelContainer.add(loadedModel.group);
+        this.activeCapsuleEntry = loadedModel;
         this.activeHoloMat = null;
         this.rebuildOrbitShards(pal, accentSource);
         if (this.capsuleState.partAnim && (collectionChanged || isLevelUp)) {
           this.triggerCapsuleAssembly(1.75);
         }
       } else {
-        const loaded = await this.loadPlaqueModel(plaqueMeta);
-        this.modelContainer.add(loaded.group);
-        this.activeHoloMat = loaded.holoMat;
+        this.modelContainer.add(loadedModel.group);
+        this.activeHoloMat = loadedModel.holoMat;
         this.activeCapsuleEntry = null;
         this.rebuildOrbitShards(pal, config.accentOverride);
       }
@@ -3334,7 +3350,7 @@ export class BlenderPlaqueEngine {
     const metaRes = await fetch(`/models/podium/podium_meta.json${vQuery}`);
     this.podiumMeta = await metaRes.json();
 
-    const gltf = await this.gltfLoader.loadAsync(`${this.podiumMeta.model}${vQuery}`);
+    const gltf = await loadAsset(this.podiumMeta.model, (u) => this.gltfLoader.loadAsync(u));
     const root = gltf.scene;
     const partsMap = {};
 

@@ -1,5 +1,6 @@
 import { FanClubSound } from './animations.js';
 import { BlenderPlaqueEngine } from './plaque3d.js';
+import { freeAssets } from './assets.js';
 import { LaysVoiceAssistant } from './voiceAssistant.js';
 import { TechnoRavePlayer } from './raveAudio.js';
 import { initPlates, initLevelScenes } from './mvpScenes.js';
@@ -315,6 +316,11 @@ function updateStageBanners(person, mode) {
 
   badge.textContent = `${tier.name} · ${(config.clubTitle || 'CLUB DE FANS').toUpperCase()}`;
   badge.hidden = !config.showTierLabel;
+}
+
+// Con Placas de Estudio en el mostrador las clásicas solo salen en avisos sueltos: esas se bajan al momento
+function preloadPlates() {
+  engine.preloadPlates(config.activeCollection || 'plaques', studioPlatesOn() ? [] : mvps.map((m) => m.level));
 }
 
 // Placas de Estudio en el mostrador (en Modo Tecno manda el escenario 3D, que es el que late con la música)
@@ -1022,7 +1028,7 @@ function applyConfig(nextCfg) {
   syncFavoritesUI();
   if (prevCollection !== config.activeCollection) {
     renderMvpManagerList();
-    setTimeout(() => engine.preloadAllAssets(config.activeCollection), 350);
+    setTimeout(preloadPlates, 350);
   }
   $('cfg-club-title').value = config.clubTitle || 'CLUB DE FANS';
 
@@ -1458,9 +1464,9 @@ socket.on('init', (data) => {
     $('remote-links').innerHTML = `<div>${window.location.origin}/control</div>`;
   }
   if (!currentPerson && mvps.length > 0) showMvpAt(0, false);
-  // Precargar los 6 modelos 3D activos, fuentes y el Podio Real 3D en segundo plano para 0 parones!
-  setTimeout(() => engine.preloadAllAssets(config.activeCollection || 'plaques'), 1200);
-  setTimeout(() => engine.preloadRoyalPodium(), 2400);
+  // Adelantar en segundo plano lo que va a salir: las placas de los MVP, las fuentes y el podio si los tops lo usan
+  setTimeout(preloadPlates, 1200);
+  setTimeout(async () => { if (topStyle() === 'podium' || (await freeAssets())) engine.preloadRoyalPodium(); }, 2400);
 });
 
 socket.on('config:update', applyConfig);
@@ -1479,6 +1485,7 @@ socket.on('mvps:update', (nextMvps) => {
   mvps = Array.isArray(nextMvps) ? nextMvps : [];
   renderMvpManagerList();
   mvpTray?.refresh();
+  preloadPlates();
   if (isInterrupting || !config.isPoweredOn) return;
 
   // Seguir mostrando al MISMO MVP aunque la lista se reordene, y solo redibujar la placa 3D si cambió algo visible

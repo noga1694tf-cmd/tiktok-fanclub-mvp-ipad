@@ -29,6 +29,7 @@ import {
 } from './lib/tiktokProfile.js';
 import { CloudAccountDB } from './lib/cloudDb.js';
 import { getVersionInfo } from './lib/version.js';
+import { AssetMap } from './lib/assetMap.js';
 import {
   PIN_RE,
   sanitizePinRecord,
@@ -62,6 +63,8 @@ const io = new Server(server);
 
 const versionInfo = getVersionInfo(true);
 const googleSync = new CloudAccountDB();
+const assetMap = new AssetMap({ log: (msg) => console.log(`[Archivos] ${msg}`) });
+assetMap.start();
 
 app.use(express.json({ limit: '16mb' }));
 // Las piezas de three.js (cargadores, efectos) piden 'three' por su nombre y eso solo funciona con "importmap",
@@ -96,14 +99,23 @@ app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'th
   maxAge: '7d'
 }));
 
-// Cabeceras anti-caché inteligente para evitar conflictos entre versiones viejas y nuevas de scripts/modelos!
+// Direcciones y huellas de los archivos pesados (ver lib/assetMap.js)
+app.get('/asset-map.js', async (_req, res) => {
+  await assetMap.ready;
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('application/javascript').send(assetMap.toModule());
+});
+
+// Los archivos pesados se guardan en el aparato según su contenido: publicar una versión no obliga a bajarlos otra vez.
+// El código se pregunta siempre («no-cache»): si no cambió, el servidor contesta sin volver a mandarlo.
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders(res, filePath) {
+    if (assetMap.setHeaders(res, filePath)) return;
     const ext = path.extname(filePath).toLowerCase();
-    if (ext === '.html' || ext === '.js' || ext === '.css' || ext === '.json') {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
+    if (ext === '.html') {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate'); // la página en sí no se guarda nunca
+    } else if (ext === '.js' || ext === '.css' || ext === '.json') {
+      res.setHeader('Cache-Control', 'no-cache');
     } else if (ext === '.glb' || ext === '.png' || ext === '.jpg' || ext === '.webp' || ext === '.svg' || ext === '.mp3') {
       res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
     }

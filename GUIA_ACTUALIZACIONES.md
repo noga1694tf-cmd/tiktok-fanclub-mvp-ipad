@@ -49,12 +49,12 @@ Para evitarlo, este proyecto ya incluye un sistema automático de huellas (`lib/
 3. Ejecuta `npm run huellas` antes de guardar en git, también si cambiaste dibujos, música o letras.
 4. **Reinicia el servidor:** cada archivo cambiado tiene una huella nueva y el iPad baja solo ese (nunca mezcla un `.glb` viejo con coordenadas nuevas).
 
-### C. Que el tráfico de Render no se agote
-El plan gratuito incluye 5 GB al mes, y al pasarse Render suspende la web hasta el mes siguiente. Por eso:
+### C. Que el tráfico no se agote
+El plan gratuito de Render incluye 5 GB al mes, y al pasarse Render suspende la web hasta el mes siguiente. Por eso:
 - Se adelantan solo las placas de los niveles que hay en la lista de MVP; las demás se bajan cuando hacen falta.
 - Los archivos pesados pueden salir de **GitHub Pages**, que no gasta ese tráfico. Se activa una sola vez en GitHub: **Settings → Pages → Deploy from a branch → `main` / `(root)`**.
-- En Render se usa sola en cuanto existe la copia (lo comprueba cada pocos minutos). Otra dirección se pone en `ASSET_BASE_URL`; con `ASSET_BASE_URL=0` se apaga.
-- Si la copia falla, falta un archivo o es de otra versión, ese archivo lo sirve Render como siempre.
+- En Render y Railway se usa sola en cuanto existe la copia (lo comprueba cada pocos minutos). Otra dirección se pone en `ASSET_BASE_URL`; con `ASSET_BASE_URL=0` se apaga.
+- Si la copia falla, falta un archivo o es de otra versión, ese archivo lo sirve la propia página como siempre.
 
 ---
 

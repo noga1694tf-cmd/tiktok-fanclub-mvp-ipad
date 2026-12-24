@@ -75,7 +75,7 @@ function detectVoiceEnvironment() {
 const VOICE_PROBLEMS = {
   insecure: {
     title: 'Página sin candado (no es https)',
-    help: 'El micrófono solo funciona con https://. Abre la dirección de Render que empieza con https://.'
+    help: 'El micrófono solo funciona con https://. Abre la dirección de la página que empieza con https://.'
   },
   unsupported: {
     title: 'Este navegador no tiene reconocimiento de voz',

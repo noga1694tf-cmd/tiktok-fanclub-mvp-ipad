@@ -29,6 +29,8 @@ Aplicación web interactiva (PWA) con placas coleccionables 3D holográficas par
 4. Ábrela en **Safari en tu iPad** → **Compartir** → **Agregar a pantalla de inicio**.
 5. Cada vez que hagas LIVE, solo abre el ícono y toca **⚡ ENCENDER PANTALLA**.
 
+> También funciona en **Railway**, sin tarjeta: sigue los pasos de [MUDANZA_A_RAILWAY.md](MUDANZA_A_RAILWAY.md).
+
 ## Opción B: Probarla ahora mismo en tu PC + iPad (Wi-Fi)
 
 ```powershell

@@ -1,6 +1,6 @@
 {
   "name": "tiktok-fanclub-ipad",
-  "version": "3.5.1",
+  "version": "3.5.2",
   "description": "Detector de subidas de nivel del Club de Fans de TikTok Live con pantalla animada PWA para iPad",
   "type": "module",
   "main": "server.js",
@@ -8,7 +8,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "huellas": "node scripts/huellas.mjs",
-    "postinstall": "node scripts/huellas.mjs"
+    "postinstall": "node -e \"import('./scripts/huellas.mjs').catch(()=>{})\""
   },
   "dependencies": {
     "dotenv": "^16.4.7",

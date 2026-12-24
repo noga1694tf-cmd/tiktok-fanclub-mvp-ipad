@@ -75,7 +75,7 @@
     if (data) {
       var where = data.where === 'cloud'
         ? '☁️ Se guardan en tu base de datos (Supabase).'
-        : '⚠️ Sin base de datos conectada: las fichas quedan en este servidor (en Render se borran al reiniciar). Inicia sesión con Google arriba para guardarlas en la nube.';
+        : '⚠️ Sin base de datos conectada: las fichas quedan en este servidor y se borran cuando se reinicia. Inicia sesión con Google arriba para guardarlas en la nube.';
       if (data.lastError) where += ' · Último intento falló: ' + data.lastError;
       whereEl.textContent = where;
     }

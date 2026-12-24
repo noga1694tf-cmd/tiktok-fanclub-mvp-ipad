@@ -47,6 +47,7 @@ import {
 import { DailyBackups, FICHA_ID_RE, RESTORE_PARTS, pickBackupParts } from './lib/dailyBackups.js';
 import { attachCameraLink, parseIceServers } from './lib/cameraLink.js';
 import { startKeepAwake } from './lib/keepAwake.js';
+import { clientIp } from './lib/hosting.js';
 import { PLATE_IDS } from './public/studio/catalog.js';
 import { SCENES } from './public/scenes/catalog.js';
 
@@ -203,7 +204,7 @@ function refreshStudioSockets() {
 }
 
 function checkPinOrRespond(req, res, pin) {
-  const ip = String(req.ip || req.socket?.remoteAddress || '?');
+  const ip = clientIp(req.headers, req.socket?.remoteAddress);
   const gate = pinLimiter.check(ip);
   if (!gate.ok) {
     res.status(429).json({ ok: false, error: `Demasiados intentos. Espera ${Math.max(1, Math.ceil(gate.retryAfterS / 60))} min y vuelve a probar.` });
@@ -241,7 +242,7 @@ app.post('/api/studio/pin/unlock', async (req, res) => {
 app.post('/api/studio/pin/setup', async (req, res) => {
   await waitBootReady();
   if (ENV_PIN_RECORD) {
-    return res.status(409).json({ ok: false, error: 'Este PIN está fijado en el servidor (Render › Environment › STUDIO_PIN); se cambia desde ahí.' });
+    return res.status(409).json({ ok: false, error: 'Este PIN está fijado en el servidor (variable STUDIO_PIN del alojamiento); se cambia desde ahí.' });
   }
   const pin = String(req.body?.pin || '');
   if (!PIN_RE.test(pin)) return res.status(400).json({ ok: false, error: 'El PIN debe tener de 6 a 8 números.' });
@@ -261,7 +262,7 @@ app.post('/api/studio/pin/setup', async (req, res) => {
 app.post('/api/studio/pin/remove', async (req, res) => {
   await waitBootReady();
   if (ENV_PIN_RECORD) {
-    return res.status(409).json({ ok: false, error: 'Este PIN está fijado en el servidor (Render › Environment › STUDIO_PIN); se quita desde ahí.' });
+    return res.status(409).json({ ok: false, error: 'Este PIN está fijado en el servidor (variable STUDIO_PIN del alojamiento); se quita desde ahí.' });
   }
   if (!isPinActive(currentPinRecord())) return res.json({ ok: true, pinSet: false });
   if (!isStudioAuthed(req.headers)) return rejectWithoutPin(req, res);
@@ -2272,7 +2273,7 @@ server.listen(PORT, '0.0.0.0', async () => {
     markBootReady();
     dailyBackups.start();
   }
-  if (isPinActive(currentPinRecord())) console.log(`[PIN] Studio protegido con PIN${ENV_PIN_RECORD ? ' (STUDIO_PIN de Render)' : ''}`);
+  if (isPinActive(currentPinRecord())) console.log(`[PIN] Studio protegido con PIN${ENV_PIN_RECORD ? ' (variable STUDIO_PIN)' : ''}`);
   else console.log('[PIN] El Studio todavía NO tiene PIN: créalo en Studio › ☁️ Nube');
 
   const ips = getLocalIPs();
